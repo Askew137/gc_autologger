@@ -23,6 +23,39 @@ from core.converter import gc_code_to_cache_id, log_id_to_gl_code
 from core.config import get_base_dir
 
 
+class _BackoffSession(requests.Session if requests else object):
+    """
+    requests.Session that waits and retries when Geocaching.com answers HTTP 429 (Too Many Requests).
+    A 429 means the request was rejected, so repeating it is always safe. The wait is delegated to
+    `get_handler()` -> callable(attempt, retry_after) -> bool (False = cancelled, give up). Without a handler
+    it sleeps 30 s, 60 s, 120 s itself.
+    """
+    MAX_429_RETRIES = 3
+
+    def __init__(self, get_handler):
+        super().__init__()
+        self._get_handler = get_handler
+
+    def request(self, method, url, *args, **kwargs):
+        attempt = 0
+        while True:
+            resp = super().request(method, url, *args, **kwargs)
+            if resp.status_code != 429 or attempt >= self.MAX_429_RETRIES:
+                return resp
+            try:
+                retry_after = float(resp.headers.get("Retry-After", ""))
+            except (TypeError, ValueError):
+                retry_after = None
+            handler = self._get_handler()
+            if handler is not None:
+                if not handler(attempt, retry_after):
+                    return resp
+            else:
+                time.sleep(min(max((30.0, 60.0, 120.0)[attempt], retry_after or 0), 300.0))
+            resp.close()
+            attempt += 1
+
+
 class GeocachingClient:
     """High-performance direct HTTP client for Geocaching.com."""
 
@@ -35,6 +68,7 @@ class GeocachingClient:
     USER_NOTE_URL = "https://www.geocaching.com/seek/geocache.cachenote"
     TRPC_CREATE_LOG_URL = "https://www.geocaching.com/api/live/v1/trpc/web.logs.createGeocacheLog"
     TRPC_UPDATE_LOG_URL = "https://www.geocaching.com/api/live/v1/trpc/web.logs.updateGeocacheLog"
+    MESSAGE_CENTER_MAX_CHARS = 4000  # "maxCharacters" in the Message Center page settings
     TRPC_DELETE_LOG_URL = "https://www.geocaching.com/api/live/v1/trpc/web.logs.deleteGeocacheLog"
 
     DEFAULT_USER_AGENT = (
@@ -42,11 +76,17 @@ class GeocachingClient:
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     )
 
-    def __init__(self, cookies_file_path: Optional[str] = None):
+    def __init__(self, cookies_file_path: Optional[str] = None, persist_cookies: bool = True):
+        """
+        :param persist_cookies: False = keep the session in memory only. Used for a throw-away session of a
+            foreign account (Copy user) so it can never overwrite the saved cookies of the active account.
+        """
         if not requests:
             raise RuntimeError("The 'requests' package is required. Run 'pip install requests'.")
 
-        self.session = requests.Session()
+        # Optional callable(attempt, retry_after) -> bool that waits after an HTTP 429 (see _BackoffSession)
+        self.rate_limit_handler = None
+        self.session = _BackoffSession(lambda: self.rate_limit_handler)
         self.session.headers.update({
             "User-Agent": self.DEFAULT_USER_AGENT,
             "Accept-Language": "en-US,en;q=0.9,cs;q=0.8",
@@ -60,6 +100,7 @@ class GeocachingClient:
             base_dir = get_base_dir()
             cookies_file_path = os.path.join(base_dir, "session_cookies.json")
         self.cookies_file_path = cookies_file_path
+        self.persist_cookies = persist_cookies
 
         self.verification_token: Optional[str] = None
         self.oauth_bearer_token: Optional[str] = None
@@ -69,6 +110,7 @@ class GeocachingClient:
         self.current_credentials: Optional[Tuple[str, str]] = None
         self._cache_details_cache: Dict[str, Dict[str, Any]] = {}
         self._message_center_token: Optional[str] = None
+        self._session_ok_until: float = 0.0   # monotonic time until which ensure_valid_session() is trusted
 
         self.load_cookies()
 
@@ -79,7 +121,7 @@ class GeocachingClient:
     def save_cookies(self, username: Optional[str] = None) -> None:
         """Save active session cookies to disk per account."""
         user = username or self.logged_in_username
-        if not user:
+        if not user or not self.persist_cookies:
             return
         try:
             data = {}
@@ -116,7 +158,7 @@ class GeocachingClient:
 
     def load_cookies(self, username: Optional[str] = None) -> bool:
         """Load session cookies from disk for specified account or active account."""
-        if not os.path.exists(self.cookies_file_path):
+        if not self.persist_cookies or not os.path.exists(self.cookies_file_path):
             return False
         try:
             with open(self.cookies_file_path, "r", encoding="utf-8") as f:
@@ -160,7 +202,7 @@ class GeocachingClient:
     def clear_cookies(self, username: Optional[str] = None) -> None:
         """Clear cookies for a specific user or completely."""
         self.clear_session()
-        if not os.path.exists(self.cookies_file_path):
+        if not self.persist_cookies or not os.path.exists(self.cookies_file_path):
             return
         try:
             with open(self.cookies_file_path, "r", encoding="utf-8") as f:
@@ -192,6 +234,8 @@ class GeocachingClient:
         self.verification_token = None
         self.oauth_bearer_token = None
         self.csrf_token = None
+        self._message_center_token = None
+        self._session_ok_until = 0.0
         self.logged_in_username = None
         self.current_credentials = None
         self._cache_details_cache.clear()
@@ -314,10 +358,14 @@ class GeocachingClient:
 
     def _login_playwright(self, username: str, password: str) -> Tuple[bool, str]:
         """Playwright fallback to solve login / Cloudflare challenges."""
-        try:
-            from playwright.sync_api import sync_playwright
-        except ImportError:
-            return False, "Playwright is not installed for fallback login."
+        from core.browser_support import browser_unavailable_reason
+        reason = browser_unavailable_reason()
+        if reason:
+            return False, (
+                "Geocaching.com asked for a bot check (CAPTCHA) that the direct login cannot pass, "
+                f"and the browser fallback is unavailable. {reason}"
+            )
+        from playwright.sync_api import sync_playwright
 
         try:
             with sync_playwright() as p:
@@ -369,13 +417,25 @@ class GeocachingClient:
         except Exception as e:
             return False, f"Playwright error: {str(e)}"
 
-    def ensure_valid_session(self) -> bool:
-        """Check session and re-login if credentials are saved."""
+    SESSION_CHECK_TTL = 20.0   # seconds a positive login check is trusted
+
+    def ensure_valid_session(self, force: bool = False) -> bool:
+        """
+        Check the session and re-login if credentials are saved.
+        A positive result is remembered for SESSION_CHECK_TTL seconds, so a burst of operations does not
+        spend an extra HTTP request on each of them. Callers that just got a 401/403 MUST pass force=True.
+        """
+        if not force and time.monotonic() < self._session_ok_until:
+            return True
+        self._session_ok_until = 0.0
         if self.is_logged_in():
+            self._session_ok_until = time.monotonic() + self.SESSION_CHECK_TTL
             return True
         if self.current_credentials:
             u, p = self.current_credentials
             success, _ = self.login(u, p)
+            if success:
+                self._session_ok_until = time.monotonic() + self.SESSION_CHECK_TTL
             return success
         return False
 
@@ -525,7 +585,7 @@ class GeocachingClient:
 
             if resp.status_code in [401, 403]:
                 # Try re-authenticating and retry once
-                if self.ensure_valid_session():
+                if self.ensure_valid_session(force=True):
                     refreshed_token = self.get_verification_token(force_refresh=True, sample_gccode=gc_code)
                     if refreshed_token:
                         headers["__RequestVerificationToken"] = refreshed_token
@@ -584,7 +644,7 @@ class GeocachingClient:
                     return True, "Personal note updated"
 
             if resp.status_code in [401, 403]:
-                if self.ensure_valid_session():
+                if self.ensure_valid_session(force=True):
                     refreshed_token = self.get_verification_token(force_refresh=True, sample_gccode=gc_code)
                     if refreshed_token:
                         headers["__RequestVerificationToken"] = refreshed_token
@@ -642,12 +702,18 @@ class GeocachingClient:
     # Cache Logging API (tRPC batch endpoints as in c:geo GCLogAPI.java)
     # --------------------------------------------------------------------------
 
+    def _remember_found(self, gc_code: str, date_iso: str) -> None:
+        """Record in the in-memory cache details that this cache is now logged as found."""
+        entry = self._cache_details_cache.setdefault(gc_code.strip().upper(), {})
+        entry.setdefault("callerSpecific", {})["found"] = date_iso
+
     def create_log(
         self,
         gc_code: str,
         log_type_id: int,
         date_iso: str,
-        text: str
+        text: str,
+        use_favorite_point: bool = False
     ) -> Tuple[bool, str]:
         """
         Post a new log entry via tRPC batch endpoint.
@@ -678,7 +744,7 @@ class GeocachingClient:
                     "logType": log_type_id,
                     "trackables": [],
                     "geocacheReferenceCode": "",
-                    "usedFavoritePoint": False
+                    "usedFavoritePoint": bool(use_favorite_point)
                 }
             }
         }
@@ -697,47 +763,25 @@ class GeocachingClient:
                     result = item.get("result", {}).get("data", {})
                     log_code = result.get("logReferenceCode", "")
                     if log_type_id == 2:
-                        code_up = gc_code.strip().upper()
-                        if code_up in self._cache_details_cache:
-                            if "callerSpecific" not in self._cache_details_cache[code_up]:
-                                self._cache_details_cache[code_up]["callerSpecific"] = {}
-                            self._cache_details_cache[code_up]["callerSpecific"]["found"] = date_iso
-                        else:
-                            self._cache_details_cache[code_up] = {
-                                "callerSpecific": {"found": date_iso}
-                            }
+                        self._remember_found(gc_code, date_iso)
                     return True, f"Logged successfully ({log_code})"
                 if log_type_id == 2:
-                    code_up = gc_code.strip().upper()
-                    if code_up in self._cache_details_cache:
-                        if "callerSpecific" not in self._cache_details_cache[code_up]:
-                            self._cache_details_cache[code_up]["callerSpecific"] = {}
-                        self._cache_details_cache[code_up]["callerSpecific"]["found"] = date_iso
-                    else:
-                        self._cache_details_cache[code_up] = {
-                            "callerSpecific": {"found": date_iso}
-                        }
+                    self._remember_found(gc_code, date_iso)
                 return True, "Logged successfully"
 
             if resp.status_code in [401, 403]:
-                if self.ensure_valid_session():
+                if self.ensure_valid_session(force=True):
                     # Retry once with refreshed tokens
                     headers["CSRF-Token"] = self.get_csrf_token(force_refresh=True) or ""
-                    headers["Authorization"] = f"Bearer {self.get_oauth_bearer_token(force_refresh=True)}"
+                    refreshed_bearer = self.get_oauth_bearer_token(force_refresh=True)
+                    if refreshed_bearer:
+                        headers["Authorization"] = f"Bearer {refreshed_bearer}"
                     resp2 = self.session.post(url, headers=headers, json=body, timeout=15)
                     if resp2.status_code in [200, 201]:
                         data2 = resp2.json()
                         if isinstance(data2, list) and len(data2) > 0 and "error" not in data2[0]:
                             if log_type_id == 2:
-                                code_up = gc_code.strip().upper()
-                                if code_up in self._cache_details_cache:
-                                    if "callerSpecific" not in self._cache_details_cache[code_up]:
-                                        self._cache_details_cache[code_up]["callerSpecific"] = {}
-                                    self._cache_details_cache[code_up]["callerSpecific"]["found"] = date_iso
-                                else:
-                                    self._cache_details_cache[code_up] = {
-                                        "callerSpecific": {"found": date_iso}
-                                    }
+                                self._remember_found(gc_code, date_iso)
                             return True, "Logged successfully after re-auth"
 
             return False, f"Server returned HTTP {resp.status_code}: {resp.text[:120]}"
@@ -889,9 +933,11 @@ class GeocachingClient:
                 return True, "Log updated successfully"
 
             if resp.status_code in [401, 403]:
-                if self.ensure_valid_session():
+                if self.ensure_valid_session(force=True):
                     headers["CSRF-Token"] = self.get_csrf_token(force_refresh=True) or ""
-                    headers["Authorization"] = f"Bearer {self.get_oauth_bearer_token(force_refresh=True)}"
+                    refreshed_bearer = self.get_oauth_bearer_token(force_refresh=True)
+                    if refreshed_bearer:
+                        headers["Authorization"] = f"Bearer {refreshed_bearer}"
                     resp2 = self.session.post(url, headers=headers, json=body, timeout=15)
                     if resp2.status_code in [200, 201]:
                         data2 = resp2.json()
@@ -946,9 +992,11 @@ class GeocachingClient:
                 return True, f"Log {log_code} deleted successfully"
 
             if resp.status_code in [401, 403]:
-                if self.ensure_valid_session():
+                if self.ensure_valid_session(force=True):
                     headers["CSRF-Token"] = self.get_csrf_token(force_refresh=True) or ""
-                    headers["Authorization"] = f"Bearer {self.get_oauth_bearer_token(force_refresh=True)}"
+                    refreshed_bearer = self.get_oauth_bearer_token(force_refresh=True)
+                    if refreshed_bearer:
+                        headers["Authorization"] = f"Bearer {refreshed_bearer}"
                     resp2 = self.session.post(url, headers=headers, json=body, timeout=15)
                     if resp2.status_code in [200, 201]:
                         data2 = resp2.json()
@@ -995,13 +1043,32 @@ class GeocachingClient:
                 return True, str(found_dt).split("T")[0]
         return False, None
 
+    @staticmethod
+    def _type_info(data: Dict[str, Any]) -> Tuple[Optional[int], str]:
+        """(type id, lower-case type name) from cache details. The API sends `geocacheType` either as a plain id,
+        as a name, or as an object {"id": 137, "name": "Earthcache"}; older answers also had a `typeName` field."""
+        raw = data.get("geocacheType")
+        type_id: Optional[int] = None
+        name = str(data.get("typeName") or "")
+        if isinstance(raw, dict):
+            if str(raw.get("id", "")).strip().isdigit():
+                type_id = int(raw["id"])
+            name = str(raw.get("name") or name)
+        elif isinstance(raw, int) and not isinstance(raw, bool):
+            type_id = raw
+        elif isinstance(raw, str) and raw.strip():
+            if raw.strip().isdigit():
+                type_id = int(raw.strip())
+            else:
+                name = raw
+        return type_id, name.lower()
+
     def is_virtual_cache(self, gc_code: str) -> bool:
         """Check if cache is a Virtual Cache (type 4) or Locationless (type 12)."""
         data = self.get_cache_details(gc_code)
         if not data:
             return False
-        type_id = data.get("geocacheType")
-        type_name = str(data.get("typeName", "")).lower()
+        type_id, type_name = self._type_info(data)
         if type_id in [4, 12] or "virtual" in type_name or "locationless" in type_name:
             return True
         return False
@@ -1011,8 +1078,7 @@ class GeocachingClient:
         data = self.get_cache_details(gc_code)
         if not data:
             return False
-        type_id = data.get("geocacheType")
-        type_name = str(data.get("typeName", "")).lower()
+        type_id, type_name = self._type_info(data)
         if type_id == 137 or "earthcache" in type_name or "earth cache" in type_name:
             return True
         return False
@@ -1022,8 +1088,7 @@ class GeocachingClient:
         data = self.get_cache_details(gc_code)
         if not data:
             return False
-        type_id = data.get("geocacheType")
-        type_name = str(data.get("typeName", "")).lower()
+        type_id, type_name = self._type_info(data)
         if type_id in [6, 13, 453, 7005, 3653, 3774, 4738, 1304]:
             return True
         event_keywords = ["event", "cito", "celebration", "block party", "gps exhibit", "gps adventure"]
@@ -1034,48 +1099,20 @@ class GeocachingClient:
         data = self.get_cache_details(gc_code)
         if not data:
             return False
-        type_id = data.get("geocacheType")
-        type_name = str(data.get("typeName", "")).lower()
+        type_id, type_name = self._type_info(data)
         if type_id == 11 or "webcam" in type_name:
             return True
         return False
 
-    def is_cache_filtered(
-        self,
-        gc_code: str,
-        omit_virtual: bool = False,
-        omit_earth: bool = False,
-        omit_events: bool = False,
-        omit_webcam: bool = False,
-        omit_traditional: bool = False,
-        omit_other: bool = False
-    ) -> bool:
-        """Check if cache matches any of the enabled omit filters."""
-        if not (omit_virtual or omit_earth or omit_events or omit_webcam or omit_traditional or omit_other):
+    def is_cache_filtered(self, gc_code: str, filters: Optional[Any] = None) -> bool:
+        """True if the cache's type (looked up on Geocaching.com) is excluded by `filters` (a FilterConfig)."""
+        if filters is None or not filters.has_any_enabled:
             return False
         data = self.get_cache_details(gc_code)
         if not data:
             return False
-        type_id = data.get("geocacheType")
-        type_name = str(data.get("typeName", "")).lower()
-
-        if (omit_virtual or omit_webcam) and (type_id in [4, 11, 12] or any(k in type_name for k in ["virtual", "locationless", "webcam"])):
-            return True
-        if omit_earth and (type_id == 137 or "earthcache" in type_name or "earth cache" in type_name):
-            return True
-        if omit_events and (type_id in [6, 13, 453, 7005, 3653, 3774, 4738, 1304] or any(k in type_name for k in ["event", "cito", "celebration", "block party"])):
-            return True
-        if omit_traditional and (type_id == 2 or "traditional" in type_name):
-            return True
-        if omit_other and (type_id in [3, 5, 8, 1858] or any(k in type_name for k in ["mystery", "unknown", "multi", "wherigo", "letterbox"])):
-            return True
-        return False
-
-    def is_virtual_or_earth_cache(self, gc_code: str) -> bool:
-        """
-        Check if cache is a Virtual Cache (type 4), Webcam Cache (type 11), or EarthCache (type 137) (legacy helper).
-        """
-        return self.is_virtual_cache(gc_code) or self.is_earth_cache(gc_code) or self.is_webcam_cache(gc_code)
+        type_id, type_name = self._type_info(data)
+        return filters.is_excluded(type_id, type_name)
 
     def get_user_logs_for_date(self, username: str, start_iso: str, end_iso: Optional[str] = None) -> Set[str]:
         """Fetch all GC codes logged as found by username on specific date or date range."""
@@ -1154,6 +1191,86 @@ class GeocachingClient:
             pass
         return set()
 
+    def _open_ignore_page(self, gc_code: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """
+        Open the (un)ignore confirmation page of a cache (shared by ignore_cache / unignore_cache).
+        Returns (page_info, None) or (None, error_message). page_info holds the page url, its
+        ASP.NET form fields, the confirm button value and whether the cache is currently ignored.
+        """
+        listing_resp = self.session.get(f"{self.BASE_URL}/geocache/{gc_code}", timeout=12)
+        if listing_resp.status_code != 200:
+            return None, f"Could not open cache page ({listing_resp.status_code})"
+        text = listing_resp.text
+
+        # Find ignore link or GUID from listing HTML
+        guid = None
+        wpt_type_id = "2"
+        # 1. ignore link (handles &amp; and &)   2. data-geocache-guid   3. bookmark "mark" link
+        link_match = re.search(r'bookmarks/ignore\.aspx\?guid=([a-f0-9\-]+)(?:&(?:amp;)?WptTypeID=(\d+))?', text, re.IGNORECASE)
+        if link_match:
+            guid, wpt = link_match.group(1), link_match.group(2)
+            wpt_type_id = wpt or wpt_type_id
+        else:
+            root_guid = re.search(r'data-geocache-guid="([a-f0-9\-]+)"', text)
+            if root_guid:
+                guid = root_guid.group(1)
+                wpt_match = re.search(r'data-wpt-type-id="(\d+)"', text)
+                if wpt_match:
+                    wpt_type_id = wpt_match.group(1)
+            else:
+                mark_match = re.search(r'bookmarks/mark\.aspx\?guid=([a-f0-9\-]+)(?:&(?:amp;)?WptTypeID=(\d+))?', text, re.IGNORECASE)
+                if mark_match:
+                    guid, wpt = mark_match.group(1), mark_match.group(2)
+                    wpt_type_id = wpt or wpt_type_id
+
+        if not guid:
+            if "premium-feature" in text and "Ignore" in text:
+                return None, "Ignore list is a Premium Member feature."
+            return None, "Ignore link not found on cache page."
+
+        ignore_url = f"{self.BASE_URL}/bookmarks/ignore.aspx?guid={guid}&WptTypeID={wpt_type_id}"
+        page_resp = self.session.get(ignore_url, timeout=12)
+        if page_resp.status_code != 200:
+            return None, f"Could not open ignore confirmation page ({page_resp.status_code})"
+        page = page_resp.text
+
+        def _field(pattern: str) -> str:
+            m = re.search(pattern, page)
+            return m.group(1) if m else ""
+
+        btn_yes = re.search(r'name="ctl00\$ContentBody\$btnYes"\s+value="([^"]+)"', page)
+        btn_value = html.unescape(btn_yes.group(1)) if btn_yes else ""
+
+        # When the cache is already ignored, btnYes is a toggle to restore it ("Ano, chci to obnovit" /
+        # "Yes, un-ignore it") and the heading says "je zařazen do seznam..." instead of "přidat ... do seznamu".
+        is_unignore_button = any(w in btn_value.lower() for w in ["obnovit", "un-ignore", "unignore", "restore"])
+        lowered = page.lower()
+        is_listed = is_unignore_button or "je zařazen do" in lowered or "currently on your ignore list" in lowered
+
+        return {
+            "url": ignore_url,
+            "btn_value": btn_value,
+            "is_listed": is_listed,
+            "viewstate": _field(r'id="__VIEWSTATE"\s+value="([^"]+)"'),
+            "viewstate_generator": _field(r'id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"'),
+            "event_validation": _field(r'id="__EVENTVALIDATION"\s+value="([^"]+)"'),
+            "verification_token": self._extract_request_verification_token(page) or "",
+        }, None
+
+    def _submit_ignore_form(self, info: Dict[str, Any], btn_value: str, fallback_token: str = "") -> "requests.Response":
+        post_data = {
+            "__EVENTTARGET": "",
+            "__EVENTARGUMENT": "",
+            "__VIEWSTATE": info["viewstate"],
+            "__VIEWSTATEGENERATOR": info["viewstate_generator"],
+            "__EVENTVALIDATION": info["event_validation"],
+            "__RequestVerificationToken": info["verification_token"] or fallback_token or "",
+            "ctl00$ContentBody$btnYes": btn_value,
+            "returnUrl": ""
+        }
+        headers = {"Referer": info["url"], "Origin": self.BASE_URL}
+        return self.session.post(info["url"], data=post_data, headers=headers, timeout=12)
+
     def ignore_cache(self, gc_code: str) -> Tuple[bool, str]:
         """
         Add cache to ignore list.
@@ -1161,85 +1278,13 @@ class GeocachingClient:
         """
         token = self.get_verification_token()
         try:
-            listing_resp = self.session.get(f"{self.BASE_URL}/geocache/{gc_code}", timeout=12)
-            if listing_resp.status_code != 200:
-                return False, f"Could not open cache page ({listing_resp.status_code})"
-
-            # Find ignore link or GUID from listing HTML
-            guid = None
-            wpt_type_id = "2"
-
-            # 1. Match ignore link (handles &amp; and &)
-            guid_match = re.search(r'bookmarks/ignore\.aspx\?guid=([a-f0-9\-]+)(?:&(?:amp;)?WptTypeID=(\d+))?', listing_resp.text, re.IGNORECASE)
-            if guid_match:
-                guid = guid_match.group(1)
-                if guid_match.group(2):
-                    wpt_type_id = guid_match.group(2)
-            else:
-                # 2. Match data-geocache-guid
-                root_guid = re.search(r'data-geocache-guid="([a-f0-9\-]+)"', listing_resp.text)
-                if root_guid:
-                    guid = root_guid.group(1)
-                    wpt_match = re.search(r'data-wpt-type-id="(\d+)"', listing_resp.text)
-                    if wpt_match:
-                        wpt_type_id = wpt_match.group(1)
-                else:
-                    # 3. Match bookmark mark link
-                    mark_match = re.search(r'bookmarks/mark\.aspx\?guid=([a-f0-9\-]+)(?:&(?:amp;)?WptTypeID=(\d+))?', listing_resp.text, re.IGNORECASE)
-                    if mark_match:
-                        guid = mark_match.group(1)
-                        if mark_match.group(2):
-                            wpt_type_id = mark_match.group(2)
-
-            if not guid:
-                if "premium-feature" in listing_resp.text and "Ignore" in listing_resp.text:
-                    return False, "Ignore list is a Premium Member feature."
-                return False, "Ignore link not found on cache page."
-
-            ignore_url = f"{self.BASE_URL}/bookmarks/ignore.aspx?guid={guid}&WptTypeID={wpt_type_id}"
-            page_resp = self.session.get(ignore_url, timeout=12)
-            if page_resp.status_code != 200:
-                return False, f"Could not open ignore confirmation page ({page_resp.status_code})"
-
-            # Extract viewstates and form inputs
-            vs_match = re.search(r'id="__VIEWSTATE"\s+value="([^"]+)"', page_resp.text)
-            vsg_match = re.search(r'id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"', page_resp.text)
-            ev_match = re.search(r'id="__EVENTVALIDATION"\s+value="([^"]+)"', page_resp.text)
-            btn_yes_match = re.search(r'name="ctl00\$ContentBody\$btnYes"\s+value="([^"]+)"', page_resp.text)
-
-            btn_value = html.unescape(btn_yes_match.group(1)) if btn_yes_match else "Yes. Ignore it."
-
-            # Check if cache is already ignored:
-            # When already ignored, btnYes is a toggle to restore/un-ignore ("Ano, chci to obnovit" / "Yes, un-ignore it")
-            # and the page heading states "je zařazen do seznam..." rather than "přidat ... do seznamu".
-            is_unignore_button = any(w in btn_value.lower() for w in ["obnovit", "un-ignore", "unignore", "restore"])
-            is_already_listed = (
-                "je zařazen do" in page_resp.text.lower()
-                or "currently on your ignore list" in page_resp.text.lower()
-            )
-
-            if is_unignore_button or is_already_listed:
+            info, err = self._open_ignore_page(gc_code)
+            if err:
+                return False, err
+            if info["is_listed"]:
                 return True, "Already on Ignore list"
 
-            v_token = self._extract_request_verification_token(page_resp.text) or token or ""
-
-            post_data = {
-                "__EVENTTARGET": "",
-                "__EVENTARGUMENT": "",
-                "__VIEWSTATE": vs_match.group(1) if vs_match else "",
-                "__VIEWSTATEGENERATOR": vsg_match.group(1) if vsg_match else "",
-                "__EVENTVALIDATION": ev_match.group(1) if ev_match else "",
-                "__RequestVerificationToken": v_token,
-                "ctl00$ContentBody$btnYes": btn_value,
-                "returnUrl": ""
-            }
-
-            headers = {
-                "Referer": ignore_url,
-                "Origin": self.BASE_URL
-            }
-
-            confirm_resp = self.session.post(ignore_url, data=post_data, headers=headers, timeout=12)
+            confirm_resp = self._submit_ignore_form(info, info["btn_value"] or "Yes. Ignore it.", token or "")
             if confirm_resp.status_code == 200:
                 return True, "Added to Ignore list"
             return False, f"Ignore failed (HTTP {confirm_resp.status_code})"
@@ -1252,79 +1297,17 @@ class GeocachingClient:
         """
         token = self.get_verification_token()
         try:
-            listing_resp = self.session.get(f"{self.BASE_URL}/geocache/{gc_code}", timeout=12)
-            if listing_resp.status_code != 200:
-                return False, f"Could not open cache page ({listing_resp.status_code})"
-
-            # Find ignore link or GUID from listing HTML
-            guid = None
-            wpt_type_id = "2"
-
-            guid_match = re.search(r'bookmarks/ignore\.aspx\?guid=([a-f0-9\-]+)(?:&(?:amp;)?WptTypeID=(\d+))?', listing_resp.text, re.IGNORECASE)
-            if guid_match:
-                guid = guid_match.group(1)
-                if guid_match.group(2):
-                    wpt_type_id = guid_match.group(2)
-            else:
-                root_guid = re.search(r'data-geocache-guid="([a-f0-9\-]+)"', listing_resp.text)
-                if root_guid:
-                    guid = root_guid.group(1)
-                    wpt_match = re.search(r'data-wpt-type-id="(\d+)"', listing_resp.text)
-                    if wpt_match:
-                        wpt_type_id = wpt_match.group(1)
-                else:
-                    mark_match = re.search(r'bookmarks/mark\.aspx\?guid=([a-f0-9\-]+)(?:&(?:amp;)?WptTypeID=(\d+))?', listing_resp.text, re.IGNORECASE)
-                    if mark_match:
-                        guid = mark_match.group(1)
-                        if mark_match.group(2):
-                            wpt_type_id = mark_match.group(2)
-
-            if not guid:
-                return False, "Ignore/Un-ignore link not found on cache page."
-
-            ignore_url = f"{self.BASE_URL}/bookmarks/ignore.aspx?guid={guid}&WptTypeID={wpt_type_id}"
-            page_resp = self.session.get(ignore_url, timeout=12)
-            if page_resp.status_code != 200:
-                return False, f"Could not open ignore confirmation page ({page_resp.status_code})"
-
-            # Extract viewstates and form inputs
-            vs_match = re.search(r'id="__VIEWSTATE"\s+value="([^"]+)"', page_resp.text)
-            vsg_match = re.search(r'id="__VIEWSTATEGENERATOR"\s+value="([^"]+)"', page_resp.text)
-            ev_match = re.search(r'id="__EVENTVALIDATION"\s+value="([^"]+)"', page_resp.text)
-            btn_yes_match = re.search(r'name="ctl00\$ContentBody\$btnYes"\s+value="([^"]+)"', page_resp.text)
-
-            btn_value = html.unescape(btn_yes_match.group(1)) if btn_yes_match else ""
-
-            # Check if cache is already ignored:
-            is_unignore_button = any(w in btn_value.lower() for w in ["obnovit", "un-ignore", "unignore", "restore"])
-            is_already_listed = (
-                "je zařazen do" in page_resp.text.lower()
-                or "currently on your ignore list" in page_resp.text.lower()
-            )
-
+            info, err = self._open_ignore_page(gc_code)
+            if err:
+                # keep the un-ignore wording for the missing-link case
+                if err == "Ignore link not found on cache page." or err.startswith("Ignore list is a Premium"):
+                    return False, "Ignore/Un-ignore link not found on cache page."
+                return False, err
             # If it's not on the ignore list, it's already un-ignored
-            if not is_unignore_button and not is_already_listed:
+            if not info["is_listed"]:
                 return True, "Cache is not on Ignore list (already un-ignored)"
 
-            v_token = self._extract_request_verification_token(page_resp.text) or token or ""
-
-            post_data = {
-                "__EVENTTARGET": "",
-                "__EVENTARGUMENT": "",
-                "__VIEWSTATE": vs_match.group(1) if vs_match else "",
-                "__VIEWSTATEGENERATOR": vsg_match.group(1) if vsg_match else "",
-                "__EVENTVALIDATION": ev_match.group(1) if ev_match else "",
-                "__RequestVerificationToken": v_token,
-                "ctl00$ContentBody$btnYes": btn_value or "Yes, un-ignore it.",
-                "returnUrl": ""
-            }
-
-            headers = {
-                "Referer": ignore_url,
-                "Origin": self.BASE_URL
-            }
-
-            confirm_resp = self.session.post(ignore_url, data=post_data, headers=headers, timeout=12)
+            confirm_resp = self._submit_ignore_form(info, info["btn_value"] or "Yes, un-ignore it.", token or "")
             if confirm_resp.status_code == 200:
                 return True, "Removed from Ignore list (un-ignored)"
             return False, f"Un-ignore failed (HTTP {confirm_resp.status_code})"
@@ -1641,19 +1624,74 @@ class GeocachingClient:
 
             if resp.status_code in (200, 201, 204):
                 return True, f"Draft {clean_ref} promoted successfully"
+            if resp.status_code == 404 and not resp.text.strip():
+                # An empty 404 means the route itself no longer exists (the website has no "promote" call any more)
+                return self._publish_draft_as_log(clean_ref, headers)
             return False, f"HTTP {resp.status_code}: {resp.text[:120]}"
         except Exception as e:
             return False, f"Error promoting draft {clean_ref}: {e}"
+
+    def _publish_draft_as_log(self, reference_code: str, headers: Dict[str, str]) -> Tuple[bool, str]:
+        """
+        Publish a draft by posting its content as a normal log and then removing the draft (what promoting did).
+        Drafts with photos are refused: the photos cannot be copied, so they must be published in the app / website.
+        """
+        draft_url = f"{self.BASE_URL}/api/proxy/web/v1/logdrafts/{reference_code}"
+        resp = self.session.get(draft_url, headers=headers, timeout=15)
+        if resp.status_code != 200:
+            return False, f"Could not read the draft (HTTP {resp.status_code}): {resp.text[:100]}"
+        d = resp.json()
+        if int(d.get("imageCount") or 0) > 0:
+            return False, (f"The draft has {d.get('imageCount')} photo(s); the app cannot copy photos into a log, "
+                           f"publish this draft in the Geocaching app or on the website")
+        gc_code = ((d.get("geocache") or {}).get("referenceCode") or d.get("geocacheCode") or "").upper()
+        log_type_id = d.get("logTypeId")
+        day = str(d.get("dateLoggedGeocacheTime") or d.get("dateLoggedUtc") or "")[:10]
+        if not (gc_code and log_type_id and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+            return False, "The draft is missing its cache, log type or date"
+        text = d.get("note") or d.get("notePreview") or ""
+        ok, msg = self.create_log(gc_code, int(log_type_id), f"{day}T12:00:00.000Z", text,
+                                  use_favorite_point=bool(d.get("useFavoritePoint")))
+        if not ok:
+            return False, msg
+        try:
+            dresp = self.session.delete(draft_url, headers=headers, timeout=15)
+            if dresp.status_code in (200, 202, 204):
+                return True, f"Draft {reference_code} published as a log and removed"
+            note = f"HTTP {dresp.status_code}"
+        except Exception as e:
+            note = str(e)
+        return True, (f"Published, but the draft {reference_code} could not be removed ({note}): delete it by hand, "
+                      f"otherwise it would be published twice")
 
     # --------------------------------------------------------------------------
     # Message Center & Cache Page Information
     # --------------------------------------------------------------------------
 
     @staticmethod
-    def _html_to_plain_text(raw_html: str) -> str:
+    def _html_to_plain_text(raw_html: str, collapse_whitespace: bool = False) -> str:
+        """HTML to plain text. With collapse_whitespace (listings) the source's line breaks and indentation are
+        ignored like a browser does and lines break only at <br>, paragraphs, headings, list items and table rows;
+        without it (personal notes, which are plain text) newlines of the source are kept."""
         if not raw_html:
             return ""
         s = raw_html
+        if collapse_whitespace:
+            s = re.sub(r"<!--.*?-->", "", s, flags=re.DOTALL)
+            s = re.sub(r"<(script|style)\b.*?</\1\s*>", "", s, flags=re.DOTALL | re.IGNORECASE)
+            s = re.sub(r"\s+", " ", s)                                   # source newlines are not line breaks in HTML
+            s = re.sub(r"<\s*br\s*/?>", "\n", s, flags=re.IGNORECASE)
+            s = re.sub(r"</\s*(p|div|h[1-6]|table|ul|ol|blockquote)\s*>", "\n\n", s, flags=re.IGNORECASE)
+            s = re.sub(r"</\s*(tr|li)\s*>", "\n", s, flags=re.IGNORECASE)
+            s = re.sub(r"<\s*li\b[^>]*>", "• ", s, flags=re.IGNORECASE)
+            s = re.sub(r"<\s*hr\s*/?>", "\n\n", s, flags=re.IGNORECASE)
+            s = re.sub(r"</\s*t[dh]\s*>", " ", s, flags=re.IGNORECASE)
+            s = re.sub(r"<[^>]+>", "", s)
+            s = html.unescape(s).replace("\xa0", " ")
+            lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in s.split("\n")]
+            s = "\n".join(lines)
+            s = re.sub(r"\n{3,}", "\n\n", s)
+            return s.strip()
         s = re.sub(r"<\s*br\s*/?>", "\n", s, flags=re.IGNORECASE)
         s = re.sub(r"</\s*p\s*>", "\n\n", s, flags=re.IGNORECASE)
         s = re.sub(r"</\s*li\s*>", "\n", s, flags=re.IGNORECASE)
@@ -1662,6 +1700,30 @@ class GeocachingClient:
         s = html.unescape(s)
         s = re.sub(r"\n{3,}", "\n\n", s)
         return s.strip()
+
+    @staticmethod
+    def _element_inner_html(page: str, marker: str) -> str:
+        """Inner HTML of the element whose opening tag contains `marker`; nested tags of the same name are matched
+        by depth, so the cut ends at the element's own closing tag (a plain regex stops at the first inner </div>)."""
+        pos = page.find(marker)
+        if pos < 0:
+            return ""
+        start = page.rfind("<", 0, pos)
+        tag_m = re.match(r"<([a-zA-Z][a-zA-Z0-9]*)", page[start:start + 40])
+        open_end = page.find(">", pos)
+        if not tag_m or open_end < 0:
+            return ""
+        tag = tag_m.group(1)
+        if page[open_end - 1] == "/":                           # self-closing: no content
+            return ""
+        depth = 1
+        for m in re.finditer(rf"<(/?){tag}\b[^>]*?(/?)>", page[open_end + 1:], re.IGNORECASE):
+            if m.group(2) == "/" and not m.group(1):
+                continue                                      # an inner self-closing tag
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                return page[open_end + 1:open_end + 1 + m.start()]
+        return page[open_end + 1:]
 
     def get_cache_page_data(self, gc_code: str) -> Dict[str, Any]:
         """
@@ -1710,17 +1772,16 @@ class GeocachingClient:
                 if m_note:
                     res["personal_note"] = self._html_to_plain_text(m_note.group(1))
 
-                # Listing plain-text description (short + long)
-                short_m = re.search(r'data-testid="cache-short-description"[^>]*>(.*?)</div>', text, re.DOTALL)
-                if not short_m:
-                    short_m = re.search(r'id="(?:ctl00_ContentBody_ShortDescription|ShortDescription)"[^>]*>(.*?)</div>', text, re.DOTALL)
-
-                long_m = re.search(r'data-testid="cache-long-description"[^>]*>(.*?)</div>\s*<(?:div|section)', text, re.DOTALL)
-                if not long_m:
-                    long_m = re.search(r'id="(?:ctl00_ContentBody_LongDescription|LongDescription)"[^>]*>(.*?)</div>\s*<div', text, re.DOTALL)
-
-                short_plain = self._html_to_plain_text(short_m.group(1)) if short_m else ""
-                long_plain = self._html_to_plain_text(long_m.group(1)) if long_m else ""
+                # Listing plain-text description (short + long). The elements are <span> (or <div>) tags that may
+                # contain nested tags, so the element is cut out by matching its own closing tag.
+                short_html = (self._element_inner_html(text, 'data-testid="cache-short-description"')
+                              or self._element_inner_html(text, 'id="ctl00_ContentBody_ShortDescription"')
+                              or self._element_inner_html(text, 'id="ShortDescription"'))
+                long_html = (self._element_inner_html(text, 'data-testid="cache-long-description"')
+                             or self._element_inner_html(text, 'id="ctl00_ContentBody_LongDescription"')
+                             or self._element_inner_html(text, 'id="LongDescription"'))
+                short_plain = self._html_to_plain_text(short_html, collapse_whitespace=True) if short_html else ""
+                long_plain = self._html_to_plain_text(long_html, collapse_whitespace=True) if long_html else ""
 
                 combined_listing = []
                 if short_plain:
@@ -1731,6 +1792,17 @@ class GeocachingClient:
 
         except Exception as e:
             print(f"Error fetching page data for {clean_code}: {e}")
+
+        # The page layout changes now and then: if no description was found, try the cache details (API)
+        if not res["listing_text"]:
+            details = self.get_cache_details(clean_code)
+            if details:
+                parts = []
+                for key in ("shortDescription", "longDescription", "description"):
+                    value = details.get(key)
+                    if isinstance(value, str) and value.strip():
+                        parts.append(self._html_to_plain_text(value, collapse_whitespace=True))
+                res["listing_text"] = "\n\n".join(p for p in parts if p).strip()
 
         # Fallback to cache details if owner_name or cache_name missing
         if not res["owner_name"] or res["cache_name"] == clean_code:
@@ -1744,52 +1816,70 @@ class GeocachingClient:
 
         return res
 
-    def get_message_center_token(self) -> Optional[str]:
-        """Fetch verification token for Message Center API."""
-        if self._message_center_token:
+    def get_message_center_token(self, force_refresh: bool = False) -> Optional[str]:
+        """
+        Get the X-Verification-Token for Message Center POST/PUT/DELETE calls (cached per session).
+        The web UI uses the `reqToken` embedded in the /account/messagecenter page
+        (jQuery prefilter in the site's JS). The older /home/getaccesstoken endpoint returns a
+        different token, with which creating a conversation fails with HTTP 500.
+        """
+        if self._message_center_token and not force_refresh:
             return self._message_center_token
 
-        if not self.ensure_valid_session():
+        # a forced refresh means the previous call got 401/403 -> do not trust the cached login check
+        if not self.ensure_valid_session(force=force_refresh):
             return None
 
         try:
-            url = f"{self.BASE_URL}/account/messagecenter/home/getaccesstoken"
-            headers = {
-                "Accept": "application/json",
-                "X-Requested-With": "XMLHttpRequest",
-                "User-Agent": self.DEFAULT_USER_AGENT,
-                "Referer": f"{self.BASE_URL}/account/messagecenter"
-            }
-            resp = self.session.post(url, headers=headers, timeout=12)
+            resp = self.session.get(
+                f"{self.BASE_URL}/account/messagecenter",
+                headers={"Accept": "text/html,application/xhtml+xml"},
+                timeout=15,
+            )
             if resp.status_code == 200:
-                token = resp.text.strip().strip('"')
-                if token:
-                    self._message_center_token = token
-                    return token
+                m = re.search(r'"reqToken"\s*:\s*"([^"]+)"', resp.text)
+                if m:
+                    self._message_center_token = m.group(1)
+                    return self._message_center_token
+            print(f"Message Center: reqToken not found (HTTP {resp.status_code})")
         except Exception as e:
             print(f"Error getting message center token: {e}")
         return None
+
+    def _message_center_request(self, method: str, url: str, **kwargs) -> "requests.Response":
+        """
+        Call the Message Center API with the verification token.
+        On 401/403 the token is refreshed (and the session re-established if needed) and the
+        request is retried once, so a stale token never silently loses a message.
+        """
+        timeout = kwargs.pop("timeout", 15)
+        resp = None
+        for attempt in (0, 1):
+            token = self.get_message_center_token(force_refresh=(attempt == 1))
+            headers = {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": self.DEFAULT_USER_AGENT,
+                "Referer": f"{self.BASE_URL}/account/messagecenter"
+            }
+            if token:
+                headers["X-Verification-Token"] = token
+            resp = self.session.request(method, url, headers=headers, timeout=timeout, **kwargs)
+            if resp.status_code not in (401, 403):
+                break
+            self._message_center_token = None
+        return resp
 
     def get_or_create_conversation(self, recipient_guid: str) -> Optional[str]:
         """
         Find existing conversation thread with recipient_guid or create a new one.
         Returns conversation_id or None.
         """
-        token = self.get_message_center_token()
-        headers = {
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": self.DEFAULT_USER_AGENT,
-            "Referer": f"{self.BASE_URL}/account/messagecenter"
-        }
-        if token:
-            headers["X-Verification-Token"] = token
-
         clean_guid = recipient_guid.strip()
         try:
             # Query existing conversation
             query_url = f"{self.BASE_URL}/api/communication-service/conversation?participantIds={clean_guid}&showHidden=true"
-            resp = self.session.get(query_url, headers=headers, timeout=12)
+            resp = self._message_center_request("GET", query_url, timeout=12)
             if resp.status_code == 200:
                 data = resp.json()
                 if isinstance(data, list) and len(data) > 0:
@@ -1800,12 +1890,14 @@ class GeocachingClient:
             # Create new conversation if not found
             create_url = f"{self.BASE_URL}/api/communication-service/conversation"
             body = {"participants": [{"accountId": clean_guid}]}
-            c_resp = self.session.post(create_url, headers=headers, json=body, timeout=12)
+            c_resp = self._message_center_request("POST", create_url, json=body, timeout=12)
             if c_resp.status_code in (200, 201):
                 c_data = c_resp.json()
                 conv_id = c_data.get("id") if isinstance(c_data, dict) else None
                 if conv_id:
                     return str(conv_id)
+            else:
+                print(f"Message Center: creating conversation failed (HTTP {c_resp.status_code}): {c_resp.text[:120]}")
         except Exception as e:
             print(f"Error in get_or_create_conversation: {e}")
         return None
@@ -1815,25 +1907,27 @@ class GeocachingClient:
         Send a message to a conversation thread in Geocaching Message Center.
         Returns (success, message).
         """
-        token = self.get_message_center_token()
-        headers = {
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "User-Agent": self.DEFAULT_USER_AGENT,
-            "Referer": f"{self.BASE_URL}/account/messagecenter"
-        }
-        if token:
-            headers["X-Verification-Token"] = token
+        if len(message_text) > self.MESSAGE_CENTER_MAX_CHARS:
+            return False, (
+                f"Message is {len(message_text)} characters, Message Center allows at most "
+                f"{self.MESSAGE_CENTER_MAX_CHARS}. Shorten the answers or the template."
+            )
 
         try:
             url = f"{self.BASE_URL}/api/communication-service/conversation/{conversation_id}/message?mdlinks=true"
-            payload = {"messageText": message_text}
-            resp = self.session.post(url, headers=headers, json=payload, timeout=15)
+            # The web UI sends the text in both `messageText` and `message`; with only
+            # `messageText` the API answers HTTP 400 "contained no text or images".
+            payload = {"messageText": message_text, "message": message_text}
+            resp = self._message_center_request("POST", url, json=payload, timeout=15)
             if resp.status_code in (200, 201):
+                try:
+                    data = resp.json()
+                except ValueError:
+                    # e.g. an HTML login / Cloudflare page, not a delivered message
+                    return False, "Unexpected non-JSON response (session expired or blocked?)"
+                if isinstance(data, dict) and data.get("success") is False:
+                    return False, f"Server did not accept the message: {str(data)[:120]}"
                 return True, "Message sent to cache owner successfully"
             return False, f"HTTP {resp.status_code}: {resp.text[:120]}"
         except Exception as e:
             return False, f"Error sending message: {e}"
-
-
-

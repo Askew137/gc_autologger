@@ -6,6 +6,7 @@ interactive config/accounts manager, real-time logging console, and progress tra
 
 from __future__ import annotations
 
+import copy
 import os
 import sys
 import threading
@@ -26,16 +27,27 @@ except ImportError:
     CTK_AVAILABLE = False
 
 from core.config import (
+    AiProfile, DEFAULT_ANSWER_INTRO,
     ConfigManager, AccountConfig, AnswerTemplate, AiConfig,
     SystemPromptConfig, get_default_system_prompts, get_base_dir, get_bundle_dir
 )
 from core.client import GeocachingClient
 from core.safety import SafetyManager
 from core.checkpoint import RunCheckpointManager
-from core.gpx_parser import parse_file, parse_folder, extract_gc_codes_from_string, WaypointItem, is_virtual_or_earth, is_cache_filtered
+from core.gpx_parser import (
+    parse_file, parse_folder, extract_gc_codes_from_string, WaypointItem,
+    has_date_headers, parse_dated_codes, format_dated_codes,
+)
 from core.ai_service import AiService
 from operations.coordinate_uploader import CoordinateUploader
-from operations.cache_logger import CacheLogger, LOG_TYPE_MAP, LOG_TYPE_NAMES, extract_answers_from_note, format_answer_message
+from gui.filter_bar import CacheTypeFilterBar
+from gui.answer_window import AnswerWindow
+from gui.banner import HatchedBanner
+from gui.ai_dialog import AiAssistantDialog
+from gui.svg_icon import load_svg, native_image, render_pil
+from gui.reorder import DragReorder
+from gui.help import help_button, section_header
+from operations.cache_logger import CacheLogger, LOG_TYPE_NAMES, format_answer_message
 from operations.user_copy import UserLogCopier
 from core.version import __version__ as APP_VERSION
 from core import updater
@@ -59,9 +71,12 @@ class UltimateApp:
         ctk.set_default_color_theme(self.config.gui.color_theme)
 
         self.root = ctk.CTk()
+        # Build the whole UI while the window is hidden: every forced redraw of a visible window is painted on screen
+        # one widget at a time (about 7 s for the ~800 widgets), hidden it takes under a second. run() shows it.
+        self.root.withdraw()
         self.root.title(f"GC Autologger v{APP_VERSION}")
         self.root.geometry("1050x780")
-        self.root.minsize(920, 680)
+        self.root.minsize(800, 560)
 
         # Auto-updater state
         updater.cleanup_update_artifacts()
@@ -95,20 +110,14 @@ class UltimateApp:
         self._log_flush_pending = False
 
         # Drag-and-drop state
-        self._drag_acc_idx: Optional[int] = None
-        self._acc_rows: List[tuple] = []
-        self._drag_tmpl_idx: Optional[int] = None
-        self._tmpl_rows: List[tuple] = []
-        self._ans_tmpl_rows: List[tuple] = []
-        self._drag_ans_tmpl_idx: Optional[int] = None
-        self._sys_prompt_rows: List[tuple] = []
-        self._drag_sys_prompt_idx: Optional[int] = None
+        self._acc_drag = DragReorder(lambda: len(self.config.accounts), self._move_account)
+        self._tmpl_drag = DragReorder(lambda: len(self.config.log_templates), self._move_template)
+        self._ans_tmpl_drag = DragReorder(lambda: len(self.config.answer_templates), self._move_answer_template)
+        self._ai_drag = DragReorder(lambda: len(self.config.ai_profiles), self._move_ai_profile)
+        self._sys_prompt_drag = DragReorder(lambda: len(self.config.ai.system_prompts), self._move_system_prompt)
 
         # Send concepts & answers approval state
-        self.var_send_answers = ctk.BooleanVar(value=self.config.send_answers)
-        self._approval_event = threading.Event()
-        self._approval_result: Tuple[str, str, str] = ("SKIP", "", "")
-        self._current_approval_data: Dict[str, Any] = {}
+        self.answer_window = AnswerWindow(self, on_pending_changed=self._on_answer_pending)
 
         self._init_ui()
         self._set_app_icon()
@@ -229,15 +238,19 @@ class UltimateApp:
         self.tabview = ctk.CTkTabview(self.root, corner_radius=8, command=self._on_tab_changed)
         self.tabview.pack(fill="both", expand=True, padx=14, pady=(10, 5))
 
-        self.tab_logger = self.tabview.add("📝 Bulk log caches")
-        self.tab_user_copy = self.tabview.add("👥 Copy user")
-        self.tab_coords = self.tabview.add("📍 Upload coordinates")
-        self.tab_ignore = self.tabview.add("🚫 Ignore list")
-        self.tab_settings = self.tabview.add("⚙️ Config & accounts")
+        self.TAB_LOGGER = "Bulk log caches"
+        self.tab_logger = self.tabview.add(self.TAB_LOGGER)
+        self.tab_coords = self.tabview.add("Upload coordinates")
+        self.tab_ignore = self.tabview.add("Ignore list")
+        self.tab_settings = self.tabview.add("Config & accounts")
+        self._add_tab_icons({
+            self.TAB_LOGGER: "tab_log", "Upload coordinates": "tab_coords",
+            "Ignore list": "tab_ignore", "Config & accounts": "tab_settings",
+        })
 
         self._build_tab_coords()
         self._build_tab_logger()
-        self._build_tab_user_copy()
+        self.root.after(400, self._poll_code_dates)
         self._build_tab_ignore()
         self._build_tab_settings()
 
@@ -245,6 +258,94 @@ class UltimateApp:
         self.bottom_frame = ctk.CTkFrame(self.root, height=220, corner_radius=8, fg_color=theme.CARD_BG)
         self.bottom_frame.pack(fill="x", side="bottom", padx=14, pady=(5, 12))
         self._build_bottom_panel()
+
+    @staticmethod
+    def _dated_codes_text(codes: List[str], code_dates: Optional[Dict[str, str]]) -> str:
+        """Codes as a plain space separated string, or grouped under [DD-MM-YYYY] headers when they carry dates."""
+        if not code_dates:
+            return " ".join(codes)
+        by_date: Dict[str, List[str]] = {}
+        undated: List[str] = []
+        for c in codes:
+            (by_date.setdefault(code_dates[c], []) if c in code_dates else undated).append(c)
+        text = format_dated_codes(sorted(by_date.items()))
+        return (" ".join(undated) + "\n\n" + text) if undated else text
+
+    def _poll_code_dates(self):
+        """The GC codes box may be changed in many ways (typing, import, fetch, resume): check it periodically and
+        lock the Log date while the list carries its own [DD-MM-YYYY] dates."""
+        try:
+            text = self.txt_gc_codes.get("1.0", "end")
+            if text != self._codes_text_seen:
+                self._codes_text_seen = text
+                self._dates_from_list = has_date_headers(text) and self.logger_mode_var.get() in ("CREATE", "EDIT")
+                self._refresh_date_lock()
+        except Exception:
+            pass
+        self.root.after(400, self._poll_code_dates)
+
+    def _set_log_date_locked(self, locked: bool):
+        if locked == self._log_date_locked:
+            return
+        self._log_date_locked = locked
+        muted = {"state": "disabled", "fg_color": theme.CARD_BORDER}
+        if locked:
+            self._entry_date_color = self.entry_date.cget("text_color")
+            self.entry_date.configure(state="disabled", text_color=theme.TEXT_MUTED)
+            for b in (self.btn_date_today, self.btn_date_down, self.btn_date_up):
+                b.configure(**muted)
+            self._lbl_date_color = self.lbl_log_date.cget("text_color")
+            self.lbl_log_date.configure(text_color=theme.TEXT_MUTED)
+        else:
+            self.entry_date.configure(state="normal", text_color=self._entry_date_color)
+            for b in (self.btn_date_today, self.btn_date_down):
+                b.configure(state="normal", fg_color=self._date_arrow_color)
+            self.lbl_log_date.configure(text_color=self._lbl_date_color)
+            self._refresh_log_date_arrows()
+
+    def _step_log_date(self, delta: int):
+        """Log date arrows (delta 0 = Today)."""
+        if delta == 0:
+            self._set_date_today(self.entry_date)
+        else:
+            self._step_date(self.entry_date, delta)
+        self._refresh_log_date_arrows()
+
+    def _refresh_log_date_arrows(self):
+        """Grey out ▲ once the log date is today (a log cannot be in the future)."""
+        if getattr(self, "_log_date_locked", False):
+            return
+        iso = self._parse_to_iso_date(self.entry_date.get())
+        try:
+            at_limit = datetime.strptime(iso, "%Y-%m-%d").date() >= datetime.now().date()
+        except ValueError:
+            at_limit = False
+        self.btn_date_up.configure(state="disabled" if at_limit else "normal",
+                                   fg_color=theme.CARD_BORDER if at_limit else self._date_arrow_color)
+
+    def _add_tab_icons(self, icons: Dict[str, str]):
+        """Vector icons (assets/icons/*.svg) in front of the tab names instead of emoji, which look different on
+        every system. macOS shows them through the native image loader (sharp on retina), elsewhere a PIL bitmap."""
+        folder = os.path.join(get_bundle_dir(), "assets", "icons")
+        size = 18
+        self._tab_icon_refs = []                                  # keep the images alive
+        for tab_name, file in icons.items():
+            try:
+                polys = load_svg(os.path.join(folder, f"{file}.svg"), "#e5e7eb")
+                pil = render_pil(polys, size * 4)
+                img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
+                btn = self.tabview._segmented_button._buttons_dict[tab_name]
+                btn.configure(image=img, compound="left")
+                self._tab_icon_refs.append(img)
+                if sys.platform == "darwin":
+                    try:
+                        native = native_image(btn, polys, size)
+                        btn._image_label.configure(image=native)
+                        self._tab_icon_refs.append(native)
+                    except Exception:
+                        pass                                      # keep the bitmap
+            except Exception:
+                continue                                          # a missing icon must never break the UI
 
     def _on_tab_changed(self):
         self._check_active_checkpoint()
@@ -312,48 +413,17 @@ class UltimateApp:
 
         self.coords_path_entry = ctk.CTkEntry(file_frame, placeholder_text="Select GPX/LOC file(s)...")
         self.coords_path_entry.pack(side="left", fill="x", expand=True, padx=8)
-        if getattr(self.config, "last_browse_dir", None):
-            pass
 
         ctk.CTkButton(file_frame, text="Browse file(s)", width=110, command=self._browse_coords_file).pack(side="left", padx=4)
         ctk.CTkButton(file_frame, text="Load items", width=90, fg_color=theme.ACCENT_BLUE, command=self._load_coords_items).pack(side="left", padx=4)
 
         # Resume banner frame (shown if an unfinished run is detected)
-        self.frame_resume_coords = ctk.CTkFrame(
-            self.tab_coords,
-            fg_color="#2b2613",
-            border_width=1,
-            border_color="#d48806",
-            corner_radius=6
-        )
-        self.lbl_resume_info = ctk.CTkLabel(
-            self.frame_resume_coords,
-            text="",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#f5c056"
-        )
-        self.lbl_resume_info.pack(side="left", padx=12, pady=8)
-
-        self.btn_discard_action = ctk.CTkButton(
-            self.frame_resume_coords,
-            text="✕ Discard",
-            width=75,
-            height=28,
-            fg_color=theme.ACCENT_RED,
-            command=self._on_discard_coords_clicked
-        )
-        self.btn_discard_action.pack(side="right", padx=8, pady=6)
-
-        self.btn_resume_action = ctk.CTkButton(
-            self.frame_resume_coords,
-            text="▶ Resume upload",
-            width=125,
-            height=28,
-            fg_color=theme.ACCENT_GREEN,
-            hover_color=theme.ACCENT_GREEN_HOVER,
-            command=self._on_resume_coords_clicked
-        )
-        self.btn_resume_action.pack(side="right", padx=4, pady=6)
+        self.frame_resume_coords = HatchedBanner(self.tab_coords)
+        self.btn_resume_action = self.frame_resume_coords.add_button(
+            "▶ Resume upload", self._on_resume_coords_clicked, width=140)
+        self.btn_discard_action = self.frame_resume_coords.add_button(
+            "Discard", self._on_discard_coords_clicked, width=80,
+            fg_color=theme.ACCENT_RED, hover_color=theme.ACCENT_RED_HOVER)
 
         # Mode & options frame
         self.coords_opt_frame = ctk.CTkFrame(self.tab_coords)
@@ -379,6 +449,7 @@ class UltimateApp:
             command=self._on_coords_options_changed
         )
         self.chk_upload_notes.grid(row=0, column=2, padx=15, pady=(8, 4), sticky="w")
+        help_button(self.coords_opt_frame, "coords_data").grid(row=0, column=3, padx=(0, 10), pady=(8, 4), sticky="w")
 
         # Row 1: Upload mode selector (Complete overwrite / Only unmodified)
         self.lbl_coords_mode = ctk.CTkLabel(self.coords_opt_frame, text="Upload mode:", font=ctk.CTkFont(weight="bold"))
@@ -391,7 +462,7 @@ class UltimateApp:
             variable=self.coords_mode_var,
             value=CoordinateUploader.MODE_OVERWRITE_ALL
         )
-        self.rad_coords_overwrite.grid(row=1, column=1, padx=10, pady=(4, 8), sticky="w")
+        self.rad_coords_overwrite.grid(row=1, column=1, columnspan=2, padx=10, pady=(4, 4), sticky="w")
 
         self.rad_coords_unmodified = ctk.CTkRadioButton(
             self.coords_opt_frame,
@@ -399,7 +470,8 @@ class UltimateApp:
             variable=self.coords_mode_var,
             value=CoordinateUploader.MODE_UNMODIFIED_ONLY
         )
-        self.rad_coords_unmodified.grid(row=1, column=2, padx=15, pady=(4, 8), sticky="w")
+        self.rad_coords_unmodified.grid(row=2, column=1, columnspan=2, padx=10, pady=(4, 8), sticky="w")
+        help_button(self.coords_opt_frame, "coords_mode").grid(row=1, column=3, padx=(0, 10), pady=(4, 8), sticky="w")
 
 
         # Summary / Queue label
@@ -428,7 +500,7 @@ class UltimateApp:
 
         self.btn_coords_pause = ctk.CTkButton(
             ctrl_frame,
-            text="⏸ Pause",
+            text="Pause",
             width=90,
             height=36,
             state="disabled",
@@ -438,7 +510,7 @@ class UltimateApp:
 
         self.btn_coords_stop = ctk.CTkButton(
             ctrl_frame,
-            text="⏹ Stop",
+            text="Stop",
             width=90,
             height=36,
             fg_color=theme.ACCENT_RED,
@@ -478,11 +550,12 @@ class UltimateApp:
         self.logger_mode_var = ctk.StringVar(value="CREATE")
         self.logger_mode_seg = ctk.CTkSegmentedButton(
             mode_frame,
-            values=["Create logs", "Edit logs", "Delete logs", "Send drafts"],
+            values=["Create logs", "Edit logs", "Send drafts", "Delete logs"],
             command=self._on_logger_mode_changed
         )
         self.logger_mode_seg.set("Create logs")
         self.logger_mode_seg.pack(side="left")
+        help_button(mode_frame, "action_mode").pack(side="left", padx=(10, 0))
 
         log_grid = ctk.CTkFrame(self.tab_logger, fg_color="transparent")
         log_grid.pack(fill="both", expand=True, padx=8, pady=4)
@@ -505,49 +578,14 @@ class UltimateApp:
         )
         self.lbl_delete_info = ctk.CTkLabel(
             self.frame_delete_info,
-            text="Delete Mode:\n\n"
-                 "Permanently deletes your existing logs on Geocaching.com\n"
-                 "for all listed GC codes.\n\n"
-                 "• No date, type, or log text input required.",
+            text="Permanently deletes your existing logs on Geocaching.com for all listed GC codes.",
             font=ctk.CTkFont(size=12, weight="bold"),
             text_color="#fca5a5",
             justify="left",
             anchor="w"
         )
         self.lbl_delete_info.pack(fill="x", padx=16, pady=16, anchor="w")
-
-        # Send drafts mode informational frame (top of left box, left-aligned)
-        self.frame_concepts_info = ctk.CTkFrame(
-            self.logger_left_box,
-            fg_color="#182234",
-            border_width=1,
-            border_color="#38bdf8",
-            corner_radius=6
-        )
-        self.frame_drafts_info = self.frame_concepts_info
-        self.lbl_drafts_info = ctk.CTkLabel(
-            self.frame_concepts_info,
-            text="Send Drafts Mode:\n\n"
-                 "Automatically fetches all pending log drafts from your\n"
-                 "Geocaching.com account and submits them as official logs.\n\n"
-                 "• Dates, log types, and notes written in the field\n"
-                 "  are preserved exactly as recorded.\n\n"
-                 "Click Start below to begin sending drafts.",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#bae6fd",
-            justify="left",
-            anchor="w"
-        )
-        self.lbl_drafts_info.pack(fill="x", padx=16, pady=14, anchor="w")
-
-        # Single checkbox placed directly under the blue frame
-        self.chk_send_answers = ctk.CTkCheckBox(
-            self.logger_left_box,
-            text="Send answers to cache owners (EarthCache / Virtual)",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            variable=self.var_send_answers,
-            command=self._on_toggle_send_answers
-        )
+        self._fit_wrap(self.lbl_delete_info, margin=40)
 
         # Log Type
         self.lbl_log_type = ctk.CTkLabel(self.logger_left_box, text="Log type:", font=ctk.CTkFont(weight="bold"))
@@ -558,23 +596,31 @@ class UltimateApp:
         self.combo_log_type.grid(row=0, column=1, padx=10, pady=8, sticky="w")
 
         # Date
-        self.lbl_log_date = ctk.CTkLabel(self.logger_left_box, text="Log date (DD-MM-YYYY):", font=ctk.CTkFont(weight="bold"))
+        self.lbl_log_date = ctk.CTkLabel(self.logger_left_box, text="Log date:", font=ctk.CTkFont(weight="bold"))
         self.lbl_log_date.grid(row=1, column=0, padx=10, pady=8, sticky="w")
         self.date_box = ctk.CTkFrame(self.logger_left_box, fg_color="transparent")
         self.date_box.grid(row=1, column=1, padx=10, pady=8, sticky="w")
-        self.entry_date = ctk.CTkEntry(self.date_box, width=120)
+        self.entry_date = ctk.CTkEntry(self.date_box, width=104, placeholder_text="DD-MM-YYYY")
         self.entry_date.insert(0, datetime.now().strftime("%d-%m-%Y"))
         self.entry_date.pack(side="left")
-        ctk.CTkButton(self.date_box, text="Today", width=55, command=lambda: self._set_date_today(self.entry_date)).pack(side="left", padx=3)
-        ctk.CTkButton(self.date_box, text="▼", width=28, command=lambda: self._step_date(self.entry_date, -1)).pack(side="left", padx=2)
-        ctk.CTkButton(self.date_box, text="▲", width=28, command=lambda: self._step_date(self.entry_date, 1)).pack(side="left", padx=2)
+        self.btn_date_today = ctk.CTkButton(self.date_box, text="Today", width=50, text_color_disabled="#6b7280", command=lambda: self._step_log_date(0))
+        self.btn_date_today.pack(side="left", padx=3)
+        self.btn_date_down = ctk.CTkButton(self.date_box, text="▼", width=26, text_color_disabled="#6b7280", command=lambda: self._step_log_date(-1))
+        self.btn_date_down.pack(side="left", padx=2)
+        self.btn_date_up = ctk.CTkButton(self.date_box, text="▲", width=26, text_color_disabled="#6b7280", command=lambda: self._step_log_date(1))
+        self.btn_date_up.pack(side="left", padx=2)
+        self._date_arrow_color = self.btn_date_up.cget("fg_color")
+        self.entry_date.bind("<KeyRelease>", lambda _e: self._refresh_log_date_arrows())
+        self._refresh_log_date_arrows()
+        self._log_date_locked = False
+        self._codes_text_seen = None
 
         # Templates
         self.lbl_log_tmpl = ctk.CTkLabel(self.logger_left_box, text="Template:", font=ctk.CTkFont(weight="bold"))
         self.lbl_log_tmpl.grid(row=2, column=0, padx=10, pady=8, sticky="w")
         templates = self.config.log_templates or ["TFTC."]
-        self.combo_template = ctk.CTkComboBox(self.logger_left_box, values=templates, width=320, command=self._on_template_selected)
-        self.combo_template.grid(row=2, column=1, padx=10, pady=8, sticky="w")
+        self.combo_template = ctk.CTkComboBox(self.logger_left_box, values=templates, width=200, command=self._on_template_selected)
+        self.combo_template.grid(row=2, column=1, padx=10, pady=8, sticky="ew")
 
         # Log Text Box (with wrap="word" so words remain whole; compact fixed height 120)
         self.lbl_log_msg = ctk.CTkLabel(self.logger_left_box, text="Log text:", font=ctk.CTkFont(weight="bold"))
@@ -583,6 +629,32 @@ class UltimateApp:
         self.txt_log_message.grid(row=3, column=1, padx=10, pady=4, sticky="nsew")
         if templates:
             self.txt_log_message.insert("1.0", templates[0])
+
+        # Cache type filter (icons under Log text; shared with Config -> Filters, only used when creating logs)
+        self._filter_bars = []
+        self.lbl_cache_types = ctk.CTkLabel(self.logger_left_box, text="Cache types:", font=ctk.CTkFont(weight="bold"))
+        self.filter_bar_logger = self._new_filter_bar(self.logger_left_box)
+        self._show_logger_filter_bar(True)
+
+        # Send answers to EarthCache / Virtual Cache owners (greyed unless one of those types is switched on)
+        self.lbl_send_answers = ctk.CTkLabel(self.logger_left_box, text="Send answers:", font=ctk.CTkFont(weight="bold"))
+        self._label_color = self.lbl_log_type.cget("text_color")
+        self._textbox_color = self.txt_log_message.cget("text_color")
+        self.answers_row = ctk.CTkFrame(self.logger_left_box, fg_color="transparent")
+        # Two identical controls stacked in one cell: the active one and a permanently greyed copy. Greying out is a
+        # tkraise() of the other one, so it is instant (disabling the real control redraws every segment visibly).
+        seg_cell = ctk.CTkFrame(self.answers_row, fg_color="transparent")
+        seg_cell.pack(side="left")
+        seg_values = list(self._ANSWER_LABELS["CREATE"].values())
+        self.seg_answers_dim = ctk.CTkSegmentedButton(seg_cell, values=seg_values, state="disabled")
+        self.seg_answers_dim.grid(row=0, column=0)
+        self.seg_answers = ctk.CTkSegmentedButton(seg_cell, values=seg_values, command=self._on_answer_mode_selected)
+        self.seg_answers.grid(row=0, column=0)
+        help_button(self.answers_row, "send_answers").pack(side="left", padx=(8, 0))
+        self._dates_from_list = False
+        self._answers_only = False
+        self._answers_ui_key = None
+        self._answers_seg_values = None
 
         # Right side: Target GC codes & Answers approval (locked to 50% width via uniform="col")
         self.logger_right_box = ctk.CTkFrame(log_grid)
@@ -601,8 +673,14 @@ class UltimateApp:
             font=ctk.CTkFont(size=13, weight="bold")
         ).pack(side="left", pady=10)
 
+        # Caches of a user (own finds / another user) for a date range, loaded into the box below
+        source_row = ctk.CTkFrame(self.frame_gc_codes_input, fg_color="transparent")
+        source_row.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
+        ctk.CTkButton(source_row, text="My finds", width=120, height=34, command=lambda: self._open_user_finds_dialog(False)).pack(side="left", padx=4)
+        ctk.CTkButton(source_row, text="Copy user", width=120, height=34, command=lambda: self._open_user_finds_dialog(True)).pack(side="left", padx=4)
+
         btn_row = ctk.CTkFrame(self.frame_gc_codes_input, fg_color="transparent")
-        btn_row.pack(side="bottom", fill="x", padx=10, pady=(4, 8))
+        btn_row.pack(side="bottom", fill="x", padx=10, pady=(4, 4))
         ctk.CTkButton(btn_row, text="Import from GPX", width=120, height=34, command=self._import_codes_from_file).pack(side="left", padx=4)
         ctk.CTkButton(btn_row, text="Import from List", width=120, height=34, command=lambda: self._open_gc_list_import_dialog("bulk")).pack(side="left", padx=4)
         ctk.CTkButton(btn_row, text="Clear codes", width=90, height=34, fg_color=theme.CARD_BORDER, command=lambda: self.txt_gc_codes.delete("1.0", "end")).pack(side="left", padx=4)
@@ -610,262 +688,21 @@ class UltimateApp:
         self.txt_gc_codes = ctk.CTkTextbox(self.frame_gc_codes_input, wrap="word")
         self.txt_gc_codes.pack(side="top", fill="both", expand=True, padx=10, pady=4)
 
-        # Answers Approval Panel:
-        # Left Side (inside logger_left_box under the checkbox): Template Selector, Answers Editor, Action Buttons
-        self.frame_approval_left = ctk.CTkFrame(self.logger_left_box, fg_color="transparent")
-
-        # Bottom Row: View Listing & Notes + Copy to Clipboard (anchored to bottom to align with Send answer & Log)
-        clip_row = ctk.CTkFrame(self.frame_approval_left, fg_color="transparent")
-        clip_row.pack(side="bottom", fill="x", padx=10, pady=(4, 8))
-
-        self.btn_view_listing = ctk.CTkButton(
-            clip_row,
-            text="View listing and notes",
-            font=ctk.CTkFont(weight="bold", size=13),
-            height=34,
-            fg_color="#0d9488",
-            hover_color="#0f766e",
-            state="disabled",
-            command=self._open_listing_and_notes_dialog
-        )
-        self.btn_view_listing.pack(side="left", fill="x", expand=True, padx=(0, 4))
-
-        self.btn_copy_listing = ctk.CTkButton(
-            clip_row,
-            text="Copy to clipboard",
-            font=ctk.CTkFont(weight="bold", size=13),
-            height=34,
-            fg_color="#4f46e5",
-            hover_color="#4338ca",
-            state="disabled",
-            command=self._on_copy_listing_to_clipboard
-        )
-        self.btn_copy_listing.pack(side="left", fill="x", expand=True, padx=(4, 0))
-
-        # 1. Template Selector Row
-        tmpl_sel_row = ctk.CTkFrame(self.frame_approval_left, fg_color="transparent")
-        tmpl_sel_row.pack(side="top", fill="x", padx=10, pady=(4, 4))
-        ctk.CTkLabel(tmpl_sel_row, text="Template:", font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(0, 6))
-        ans_tmpl_names = [t.name for t in self.config.answer_templates] or ["Default"]
-        self.combo_answer_templates = ctk.CTkComboBox(
-            tmpl_sel_row,
-            values=ans_tmpl_names,
-            width=260,
-            command=self._on_approval_template_changed
-        )
-        if self.config.selected_answer_template in ans_tmpl_names:
-            self.combo_answer_templates.set(self.config.selected_answer_template)
-        elif ans_tmpl_names:
-            self.combo_answer_templates.set(ans_tmpl_names[0])
-        self.combo_answer_templates.pack(side="left")
-
-        # 2. Answers Editor Area (left side, expands all the way down to bottom buttons)
-        self.lbl_ans_title = ctk.CTkLabel(
-            self.frame_approval_left,
-            text="Answers (replaces [...] in template):",
-            font=ctk.CTkFont(weight="bold")
-        )
-        self.lbl_ans_title.pack(side="top", anchor="w", padx=10, pady=(4, 2))
-
-        ans_editor_frame = ctk.CTkFrame(self.frame_approval_left, fg_color="transparent")
-        ans_editor_frame.pack(side="top", fill="both", expand=True, padx=10, pady=(2, 4))
-
-        self.txt_approval_answers = ctk.CTkTextbox(ans_editor_frame, wrap="word")
-        self.txt_approval_answers.pack(side="left", fill="both", expand=True)
-        self.txt_approval_answers.bind("<KeyRelease>", lambda e: self._update_approval_preview())
-
-        ans_btn_stack = ctk.CTkFrame(ans_editor_frame, fg_color="transparent")
-        ans_btn_stack.pack(side="right", fill="y", padx=(6, 0))
-
-        # Blank button with distinct slate/zinc color
-        self.btn_ans_blank = ctk.CTkButton(
-            ans_btn_stack,
-            text="Blank",
-            width=65,
-            height=30,
-            fg_color="#475569",
-            hover_color="#334155",
-            command=self._on_ans_blank_clicked
-        )
-        self.btn_ans_blank.pack(side="top", pady=3)
-
-        self.btn_ans_note = ctk.CTkButton(
-            ans_btn_stack,
-            text="Note",
-            width=65,
-            height=30,
-            fg_color=theme.ACCENT_BLUE,
-            hover_color=theme.ACCENT_BLUE_HOVER,
-            command=self._on_ans_note_clicked
-        )
-        self.btn_ans_note.pack(side="top", pady=3)
-
-        self.btn_ans_ai = ctk.CTkButton(
-            ans_btn_stack,
-            text="AI",
-            width=65,
-            height=30,
-            fg_color="#8b5cf6",
-            hover_color="#7c3aed",
-            command=self._on_ans_ai_clicked
-        )
-        self.btn_ans_ai.pack(side="top", pady=3)
-
-        # Right Side (inside logger_right_box): Cache Header, Message Preview, and Send/Skip Buttons
-        self.frame_approval_right = ctk.CTkFrame(self.logger_right_box, fg_color="transparent")
-        self.frame_answers_approval = self.frame_approval_right  # Alias for backward compatibility
-
-        # Top Header Card (height 68 to comfortably fit 2 lines without clipping descenders)
-        self.frame_approval_header = ctk.CTkFrame(
-            self.frame_approval_right,
-            fg_color="#182234",
-            border_width=1,
-            border_color="#334155",
-            corner_radius=6,
-            height=68
-        )
-        self.frame_approval_header.pack(side="top", fill="x", padx=10, pady=(6, 4))
-        self.frame_approval_header.pack_propagate(False)
-
-        hdr_row1 = ctk.CTkFrame(self.frame_approval_header, fg_color="transparent")
-        hdr_row1.pack(fill="x", padx=12, pady=(8, 2))
-
-        hand_cur = "pointinghand" if sys.platform == "darwin" else "hand2"
-
-        self.lbl_appr_type = ctk.CTkLabel(
-            hdr_row1,
-            text="",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color="#f1f5f9"
-        )
-
-        self.lbl_appr_gccode = ctk.CTkLabel(
-            hdr_row1,
-            text="",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color="#38bdf8",
-            cursor=hand_cur
-        )
-        self.lbl_appr_gccode.bind("<Button-1>", lambda e: self._open_current_cache_in_browser())
-        self.lbl_appr_gccode.bind("<Enter>", lambda e: self.lbl_appr_gccode.configure(text_color="#7dd3fc"))
-        self.lbl_appr_gccode.bind("<Leave>", lambda e: self.lbl_appr_gccode.configure(text_color="#38bdf8"))
-
-        self.lbl_appr_name = ctk.CTkLabel(
-            hdr_row1,
-            text="Waiting for EarthCache / Virtual Cache drafts...",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            text_color="#94a3b8",
-            anchor="w"
-        )
-        self.lbl_appr_name.pack(side="left", fill="x", expand=True)
-
-        # Alias for backward compatibility
-        self.lbl_appr_title = self.lbl_appr_name
-        self.lbl_approval_cache_info = self.lbl_appr_name
-
-        hdr_row2 = ctk.CTkFrame(self.frame_approval_header, fg_color="transparent")
-        hdr_row2.pack(fill="x", padx=12, pady=(2, 8))
-
-        self.lbl_appr_owner_label = ctk.CTkLabel(
-            hdr_row2,
-            text="Owner: ",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED
-        )
-
-        self.lbl_appr_owner_val = ctk.CTkLabel(
-            hdr_row2,
-            text="",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#38bdf8",
-            cursor=hand_cur
-        )
-        self.lbl_appr_owner_val.bind("<Button-1>", lambda e: self._open_current_owner_in_browser())
-        self.lbl_appr_owner_val.bind("<Enter>", lambda e: self.lbl_appr_owner_val.configure(text_color="#7dd3fc"))
-        self.lbl_appr_owner_val.bind("<Leave>", lambda e: self.lbl_appr_owner_val.configure(text_color="#38bdf8"))
-
-        # Bottom Action Buttons Row (anchored to bottom to align with View listing and notes)
-        approval_btn_row = ctk.CTkFrame(self.frame_approval_right, fg_color="transparent")
-        approval_btn_row.pack(side="bottom", fill="x", padx=10, pady=(4, 8))
-
-        self.btn_send_answer = ctk.CTkButton(
-            approval_btn_row,
-            text="Send answer & Log",
-            font=ctk.CTkFont(weight="bold", size=13),
-            fg_color=theme.ACCENT_GREEN,
-            hover_color=theme.ACCENT_GREEN_HOVER,
-            state="disabled",
-            height=34,
-            command=self._on_approve_send_clicked
-        )
-        self.btn_send_answer.pack(side="left", fill="x", expand=True, padx=(0, 4))
-
-        self.btn_skip_answer = ctk.CTkButton(
-            approval_btn_row,
-            text="Skip answer & Log",
-            font=ctk.CTkFont(weight="bold", size=13),
-            fg_color="#d97706",
-            hover_color="#b45309",
-            state="disabled",
-            height=34,
-            command=self._on_approve_skip_clicked
-        )
-        self.btn_skip_answer.pack(side="left", fill="x", expand=True, padx=(4, 0))
-
-        # Message preview label (between cache info card and preview textbox, bold font like Template:)
-        self.lbl_appr_preview_title = ctk.CTkLabel(
-            self.frame_approval_right,
-            text="Message preview:",
-            font=ctk.CTkFont(weight="bold")
-        )
-        self.lbl_appr_preview_title.pack(side="top", anchor="w", padx=10, pady=(6, 2))
-
-        # Preview Textbox (expands to fill vertical space between label and bottom buttons)
-        self.txt_approval_preview = ctk.CTkTextbox(
-            self.frame_approval_right,
-            wrap="word",
-            fg_color="#181c24",
-            text_color="#e2e8f0"
-        )
-        self.txt_approval_preview.pack(side="top", fill="both", expand=True, padx=10, pady=(2, 4))
-        self.txt_approval_preview.configure(state="disabled")
+        # Send drafts: the drafts come from the account, so the right half only says so
+        self.frame_drafts_note = ctk.CTkFrame(self.logger_right_box, fg_color="transparent")
+        ctk.CTkLabel(
+            self.frame_drafts_note,
+            text="Drafts are loaded from your Geocaching.com account.",
+            font=ctk.CTkFont(size=13), text_color=theme.TEXT_MUTED
+        ).place(relx=0.5, rely=0.45, anchor="center")
 
         # Resume banner frame (shown if an unfinished logging run is detected)
-        self.frame_resume_logging = ctk.CTkFrame(
-            self.tab_logger,
-            fg_color="#2b2613",
-            border_width=1,
-            border_color="#d48806",
-            corner_radius=6
-        )
-        self.lbl_resume_logging_info = ctk.CTkLabel(
-            self.frame_resume_logging,
-            text="",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#f5c056"
-        )
-        self.lbl_resume_logging_info.pack(side="left", padx=12, pady=8)
-
-        self.btn_discard_logging_action = ctk.CTkButton(
-            self.frame_resume_logging,
-            text="Discard",
-            width=75,
-            height=28,
-            fg_color=theme.ACCENT_RED,
-            command=self._on_discard_logging_clicked
-        )
-        self.btn_discard_logging_action.pack(side="right", padx=8, pady=6)
-
-        self.btn_resume_logging_action = ctk.CTkButton(
-            self.frame_resume_logging,
-            text="▶ Resume logging",
-            width=125,
-            height=28,
-            fg_color=theme.ACCENT_GREEN,
-            hover_color=theme.ACCENT_GREEN_HOVER,
-            command=self._on_resume_logging_clicked
-        )
-        self.btn_resume_logging_action.pack(side="right", padx=4, pady=6)
+        self.frame_resume_logging = HatchedBanner(self.tab_logger)
+        self.btn_resume_logging_action = self.frame_resume_logging.add_button(
+            "▶ Resume logging", self._on_resume_logging_clicked, width=140)
+        self.btn_discard_logging_action = self.frame_resume_logging.add_button(
+            "Discard", self._on_discard_logging_clicked, width=80,
+            fg_color=theme.ACCENT_RED, hover_color=theme.ACCENT_RED_HOVER)
 
         # Control buttons (Start / Pause / Stop)
         ctrl_frame_log = ctk.CTkFrame(self.tab_logger, fg_color="transparent")
@@ -885,7 +722,7 @@ class UltimateApp:
 
         self.btn_log_pause = ctk.CTkButton(
             ctrl_frame_log,
-            text="⏸ Pause",
+            text="Pause",
             width=90,
             height=36,
             state="disabled",
@@ -895,7 +732,7 @@ class UltimateApp:
 
         self.btn_log_stop = ctk.CTkButton(
             ctrl_frame_log,
-            text="⏹ Stop",
+            text="Stop",
             width=90,
             height=36,
             fg_color=theme.ACCENT_RED,
@@ -904,255 +741,164 @@ class UltimateApp:
         )
         self.btn_log_stop.pack(side="left", padx=6)
 
+        # same look and place as the "unfinished run" banner: shown while an answer request waits (the window may
+        # have been closed) or while auto-send is running
+        self.banner_answers = HatchedBanner(self.tab_logger)
+        self.btn_open_answers = self.banner_answers.add_button("Open answer window", self.answer_window.reopen, width=170)
+
+        self._on_logger_mode_changed("Create logs")      # initial layout
+
+    # modes: CREATE / EDIT / DRAFTS / DELETE
+    _MODE_OF_LABEL = {"Create logs": "CREATE", "Edit logs": "EDIT", "Send drafts": "DRAFTS", "Send concepts": "DRAFTS",
+                      "Delete logs": "DELETE"}
+    KEEP_ORIGINAL = "[Keep original]"
+    _ANSWER_LABELS = {
+        "CREATE": {"off": "Off", "log": "Send & log", "only": "Send only"},
+        "EDIT": {"off": "Off", "log": "Send & edit", "only": "Send only"},
+        "DRAFTS": {"off": "Off", "log": "Send & publish", "only": "Send only"},
+    }
+
     def _on_logger_mode_changed(self, mode_val: str):
-        # Remove drafts specific widgets from left box by default
-        if hasattr(self, "frame_concepts_info"):
-            self.frame_concepts_info.grid_remove()
-        if hasattr(self, "chk_send_answers"):
-            self.chk_send_answers.grid_remove()
-        if hasattr(self, "frame_approval_left"):
-            self.frame_approval_left.grid_remove()
-        if hasattr(self, "logger_left_box"):
-            self.logger_left_box.grid_rowconfigure(2, weight=0)
+        mode = self._MODE_OF_LABEL.get(mode_val, "CREATE")
+        self.logger_mode_var.set(mode)
+        keep_mode = mode in ("EDIT", "DRAFTS")             # fields may say "keep original"
+        self._lock_log_fields(False)                        # unlock first: locked widgets cannot be changed
+        self._answers_ui_key = None                         # force the Send answers row to be rebuilt for this mode
 
-        # In standard logging modes, ensure both columns are placed and GC codes container is packed
-        if mode_val not in ("Send drafts", "Send concepts"):
-            if hasattr(self, "frame_approval_right"):
-                self.frame_approval_right.pack_forget()
-            if hasattr(self, "frame_gc_codes_input"):
-                self.frame_gc_codes_input.pack(fill="both", expand=True)
-            if hasattr(self, "logger_left_box"):
-                self.logger_left_box.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=5, pady=5)
-            if hasattr(self, "logger_right_box"):
-                self.logger_right_box.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+        # right half: GC codes (drafts come from the account instead)
+        if mode == "DRAFTS":
+            self.frame_gc_codes_input.pack_forget()
+            self.frame_drafts_note.pack(fill="both", expand=True)
+        else:
+            self.frame_drafts_note.pack_forget()
+            self.frame_gc_codes_input.pack(fill="both", expand=True)
 
-        if mode_val == "Create logs":
-            self.logger_mode_var.set("CREATE")
+        fields = (self.lbl_log_type, self.combo_log_type, self.lbl_log_date, self.date_box,
+                  self.lbl_log_tmpl, self.combo_template, self.lbl_log_msg, self.txt_log_message)
+        if mode == "DELETE":
+            for w in fields:
+                w.grid_remove()
+            self.frame_delete_info.grid(row=0, column=0, columnspan=2, padx=10, pady=(10, 6), sticky="ew")
+            self.btn_log_start.configure(text="▶ Delete logs", fg_color=theme.ACCENT_RED, hover_color=theme.ACCENT_RED_HOVER)
+        else:
             self.frame_delete_info.grid_remove()
             self.lbl_log_type.grid(row=0, column=0, padx=10, pady=8, sticky="w")
             self.combo_log_type.grid(row=0, column=1, padx=10, pady=8, sticky="w")
             self.lbl_log_date.grid(row=1, column=0, padx=10, pady=8, sticky="w")
             self.date_box.grid(row=1, column=1, padx=10, pady=8, sticky="w")
             self.lbl_log_tmpl.grid(row=2, column=0, padx=10, pady=8, sticky="w")
-            self.combo_template.grid(row=2, column=1, padx=10, pady=8, sticky="w")
+            self.combo_template.grid(row=2, column=1, padx=10, pady=8, sticky="ew")
             self.lbl_log_msg.grid(row=3, column=0, padx=10, pady=4, sticky="nw")
             self.txt_log_message.grid(row=3, column=1, padx=10, pady=4, sticky="nsew")
 
             type_options = list(LOG_TYPE_NAMES.values())
-            self.combo_log_type.configure(values=type_options)
-            if self.combo_log_type.get() not in type_options:
-                self.combo_log_type.set("Found it")
-
             templates = self.config.log_templates or ["TFTC."]
+            if keep_mode:
+                type_options = [self.KEEP_ORIGINAL] + type_options
+                templates = [self.KEEP_ORIGINAL] + templates
+            self.combo_log_type.configure(values=type_options)
+            self.combo_log_type.set(self.KEEP_ORIGINAL if keep_mode else (
+                self.combo_log_type.get() if self.combo_log_type.get() in type_options else "Found it"))
             self.combo_template.configure(values=templates)
             self.combo_template.set(templates[0])
             self.txt_log_message.delete("1.0", "end")
             self.txt_log_message.insert("1.0", templates[0])
 
-            self.btn_log_start.configure(
-                text="▶ Start bulk logging",
-                fg_color=theme.ACCENT_GREEN,
-                hover_color=theme.ACCENT_GREEN_HOVER
-            )
+            # date: empty = keep the original date (Edit / Send drafts), otherwise today
+            self._set_entry_text(self.entry_date, "" if keep_mode else
+                                 (self.entry_date.get().strip() or datetime.now().strftime("%d-%m-%Y")))
+            self.entry_date.configure(placeholder_text="Keep original" if keep_mode else "DD-MM-YYYY")
+            self._refresh_log_date_arrows()
 
-        elif mode_val == "Edit logs":
-            self.logger_mode_var.set("EDIT")
-            self.frame_delete_info.grid_remove()
-            self.lbl_log_type.grid(row=0, column=0, padx=10, pady=8, sticky="w")
-            self.combo_log_type.grid(row=0, column=1, padx=10, pady=8, sticky="w")
-            self.lbl_log_date.grid(row=1, column=0, padx=10, pady=8, sticky="w")
-            self.date_box.grid(row=1, column=1, padx=10, pady=8, sticky="w")
-            self.lbl_log_tmpl.grid(row=2, column=0, padx=10, pady=8, sticky="w")
-            self.combo_template.grid(row=2, column=1, padx=10, pady=8, sticky="w")
-            self.lbl_log_msg.grid(row=3, column=0, padx=10, pady=4, sticky="nw")
-            self.txt_log_message.grid(row=3, column=1, padx=10, pady=4, sticky="nsew")
-
-            type_options = ["[Ponechat původní]"] + list(LOG_TYPE_NAMES.values())
-            self.combo_log_type.configure(values=type_options)
-            self.combo_log_type.set("[Ponechat původní]")
-
-            tmpl_options = ["[Ponechat původní]"] + (self.config.log_templates or ["TFTC."])
-            self.combo_template.configure(values=tmpl_options)
-            self.combo_template.set("[Ponechat původní]")
-            self.txt_log_message.delete("1.0", "end")
-            self.txt_log_message.insert("1.0", "[Ponechat původní]")
-
-            self.btn_log_start.configure(
-                text="▶ Start editing logs",
-                fg_color=theme.ACCENT_BLUE,
-                hover_color=theme.ACCENT_BLUE_HOVER
-            )
-
-        elif mode_val == "Delete logs":
-            self.logger_mode_var.set("DELETE")
-            self.lbl_log_type.grid_remove()
-            self.combo_log_type.grid_remove()
-            self.lbl_log_date.grid_remove()
-            self.date_box.grid_remove()
-            self.lbl_log_tmpl.grid_remove()
-            self.combo_template.grid_remove()
-            self.lbl_log_msg.grid_remove()
-            self.txt_log_message.grid_remove()
-
-            self.frame_delete_info.grid(row=0, column=0, columnspan=2, padx=10, pady=(10, 6), sticky="ew")
-
-            self.btn_log_start.configure(
-                text="▶ Delete logs",
-                fg_color=theme.ACCENT_RED,
-                hover_color=theme.ACCENT_RED_HOVER
-            )
-
-        elif mode_val in ("Send drafts", "Send concepts"):
-            self.logger_mode_var.set("DRAFTS")
-            self.frame_delete_info.grid_remove()
-            self.lbl_log_type.grid_remove()
-            self.combo_log_type.grid_remove()
-            self.lbl_log_date.grid_remove()
-            self.date_box.grid_remove()
-            self.lbl_log_tmpl.grid_remove()
-            self.combo_template.grid_remove()
-            self.lbl_log_msg.grid_remove()
-            self.txt_log_message.grid_remove()
-
-            # Show drafts info box at top of left side
-            self.frame_concepts_info.grid(row=0, column=0, columnspan=2, padx=10, pady=(10, 6), sticky="ew")
-            # Show the ONE checkbox directly under the blue frame
-            self.chk_send_answers.grid(row=1, column=0, columnspan=2, padx=14, pady=(0, 6), sticky="w")
-
-            # Show answers approval panel under checkbox ONLY if send_answers is checked
-            if self.var_send_answers.get():
-                self.logger_left_box.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=5, pady=5)
-                self.logger_left_box.grid_rowconfigure(2, weight=1)
-                self.frame_approval_left.grid(row=2, column=0, columnspan=2, padx=0, pady=(2, 0), sticky="nsew")
-                if hasattr(self, "frame_gc_codes_input"):
-                    self.frame_gc_codes_input.pack_forget()
-                if hasattr(self, "frame_approval_right"):
-                    self.frame_approval_right.pack(fill="both", expand=True)
-                if hasattr(self, "logger_right_box"):
-                    self.logger_right_box.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+            if mode == "CREATE":
+                self.btn_log_start.configure(text="▶ Start bulk logging", fg_color=theme.ACCENT_GREEN, hover_color=theme.ACCENT_GREEN_HOVER)
+            elif mode == "EDIT":
+                self.btn_log_start.configure(text="▶ Start editing logs", fg_color=theme.ACCENT_BLUE, hover_color=theme.ACCENT_BLUE_HOVER)
             else:
-                self.frame_approval_left.grid_remove()
-                self.logger_left_box.grid_rowconfigure(2, weight=0)
-                if hasattr(self, "frame_approval_right"):
-                    self.frame_approval_right.pack_forget()
-                if hasattr(self, "logger_right_box"):
-                    self.logger_right_box.grid_remove()
-                self.logger_left_box.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
+                self.btn_log_start.configure(text="▶ Start sending drafts", fg_color=theme.ACCENT_GREEN, hover_color=theme.ACCENT_GREEN_HOVER)
 
-            self.btn_log_start.configure(
-                text="▶ Start sending drafts",
-                fg_color=theme.ACCENT_GREEN,
-                hover_color=theme.ACCENT_GREEN_HOVER
-            )
+        self._codes_text_seen = None                        # re-check the code list for [date] headers
+        self._update_answer_mode_ui()
+
+    # ---- Send answers (EarthCache / Virtual Cache) -----------------------------------------------------------
+    def _answers_applicable(self) -> bool:
+        """Answers only make sense while EarthCaches or Virtual Caches are switched on in the type filter."""
+        f = self.config.filters
+        return not f.excludes_group("earth") or not f.excludes_group("virtual")
+
+    def _effective_answer_mode(self) -> str:
+        if self.logger_mode_var.get() == "DELETE" or not self._answers_applicable():
+            return "off"
+        return self.config.answer_mode if self.config.answer_mode in ("log", "only") else "off"
+
+    def _on_answer_mode_selected(self, label: str):
+        labels = self._ANSWER_LABELS.get(self.logger_mode_var.get(), self._ANSWER_LABELS["CREATE"])
+        key = next((k for k, v in labels.items() if v == label), "off")
+        self.config.answer_mode = key
+        self.config.send_answers = key != "off"
+        self.config_mgr.save()
+        self._update_answer_mode_ui()
+
+    def _update_answer_mode_ui(self):
+        """Show / grey the Send answers row and lock the log fields while only answers are sent.
+        Only touches widgets whose state really changed, so clicking a cache type icon does not flicker."""
+        mode = self.logger_mode_var.get()
+        if mode == "DELETE":
+            if self._answers_ui_key != "DELETE":
+                self.lbl_send_answers.grid_remove()
+                self.answers_row.grid_remove()
+                self._answers_ui_key = "DELETE"
+            return
+        applicable = self._answers_applicable()
+        key = (mode, applicable, self.config.answer_mode)
+        if key == self._answers_ui_key:
+            return
+        self._answers_ui_key = key
+
+        if not self.answers_row.winfo_manager():
+            self.lbl_send_answers.grid(row=5, column=0, padx=10, pady=(4, 8), sticky="nw")
+            self.answers_row.grid(row=5, column=1, padx=10, pady=(0, 8), sticky="w")
+        labels = self._ANSWER_LABELS[mode]
+        values = list(labels.values())
+        wanted = labels.get(self.config.answer_mode, labels["off"])
+        for seg in (self.seg_answers, self.seg_answers_dim):
+            if values != self._answers_seg_values:       # re-creating the buttons only when the wording changes
+                seg.configure(values=values)
+            if seg.get() != wanted:
+                seg.set(wanted)
+        self._answers_seg_values = values
+        (self.seg_answers if applicable else self.seg_answers_dim).tkraise()
+        self.lbl_send_answers.configure(text_color=theme.TEXT_PRIMARY if applicable else theme.TEXT_MUTED)
+        self._lock_log_fields(self._effective_answer_mode() == "only")
+
+    def _lock_log_fields(self, locked: bool):
+        """'Send only' sends no log, so type, date, template and text are greyed out."""
+        if locked == self._answers_only:
+            return
+        state = "disabled" if locked else "normal"
+        for w in (self.combo_log_type, self.combo_template, self.txt_log_message):
+            w.configure(state=state)
+        self.txt_log_message.configure(text_color=theme.TEXT_MUTED if locked else self._textbox_color)
+        for lbl in (self.lbl_log_type, self.lbl_log_tmpl, self.lbl_log_msg):
+            lbl.configure(text_color=theme.TEXT_MUTED if locked else self._label_color)
+        self._answers_only = locked
+        self._refresh_date_lock()
+
+    def _refresh_date_lock(self):
+        self._set_log_date_locked(self._dates_from_list or self._answers_only)
+
+    @staticmethod
+    def _set_entry_text(entry, text: str):
+        state = entry.cget("state")
+        entry.configure(state="normal")
+        entry.delete(0, "end")
+        if text:
+            entry.insert(0, text)
+        entry.configure(state=state)
+
     # --------------------------------------------------------------------------
     # Tab 3: Copy User
     # --------------------------------------------------------------------------
-
-    def _build_tab_user_copy(self):
-        box = ctk.CTkFrame(self.tab_user_copy)
-        box.pack(fill="both", expand=True, padx=14, pady=14)
-
-        ctk.CTkLabel(box, text="Log the same caches as another user on a specific date", font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=14, pady=(12, 6))
-
-        grid = ctk.CTkFrame(box, fg_color="transparent")
-        grid.pack(anchor="w", padx=14, pady=8)
-
-        # Select target account from configured accounts or custom
-        ctk.CTkLabel(grid, text="Select account:").grid(row=0, column=0, padx=6, pady=6, sticky="w")
-        active_user = self.acc_combo.get().strip() if hasattr(self, "acc_combo") else ""
-        other_accounts = ["[Custom user...]"] + [a.username for a in self.config.accounts if a.username != active_user]
-        self.combo_copy_account = ctk.CTkComboBox(
-            grid,
-            values=other_accounts,
-            width=220,
-            command=self._on_copy_account_selected
-        )
-        self.combo_copy_account.grid(row=0, column=1, padx=6, pady=6, sticky="w")
-        self.combo_copy_account.set("[Custom user...]")
-
-        self.var_password_mode = ctk.BooleanVar(value=False)
-        self.chk_password_mode = ctk.CTkCheckBox(
-            grid,
-            text="Password mode",
-            variable=self.var_password_mode,
-            command=self._toggle_password_mode
-        )
-        self.chk_password_mode.grid(row=0, column=2, padx=14, pady=6, sticky="w")
-
-        self.lbl_password_mode_hint = ctk.CTkLabel(
-            grid,
-            text="💡 Use “Password mode” when target account was not made public or when you want to copy premium caches as a non-premium member.",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED
-        )
-        self.lbl_password_mode_hint.grid(row=1, column=0, columnspan=3, padx=6, pady=(0, 6), sticky="w")
-
-        ctk.CTkLabel(grid, text="Target username:").grid(row=2, column=0, padx=6, pady=6, sticky="w")
-        self.entry_copy_user = ctk.CTkEntry(grid, width=220, placeholder_text="Username to copy from")
-        self.entry_copy_user.grid(row=2, column=1, padx=6, pady=6, sticky="w")
-
-        # Target Password (hidden unless Password Mode is checked)
-        self.lbl_copy_pwd = ctk.CTkLabel(grid, text="Target password:")
-        self.entry_copy_pwd = ctk.CTkEntry(grid, width=220, show="*", placeholder_text="(Account password)")
-
-        # Row 4: Start date (hidden unless Enter Date Range is checked)
-        self.lbl_copy_start_date = ctk.CTkLabel(grid, text="Start date (DD-MM-YYYY):")
-        self.start_date_box = ctk.CTkFrame(grid, fg_color="transparent")
-        self.entry_copy_start_date = ctk.CTkEntry(self.start_date_box, width=120)
-        self.entry_copy_start_date.pack(side="left")
-        ctk.CTkButton(
-            self.start_date_box,
-            text="▼",
-            width=28,
-            command=lambda: self._step_date(self.entry_copy_start_date, -1)
-        ).pack(side="left", padx=2)
-        ctk.CTkButton(
-            self.start_date_box,
-            text="▲",
-            width=28,
-            command=lambda: self._step_date(self.entry_copy_start_date, 1)
-        ).pack(side="left", padx=2)
-
-        # Row 5: Date (switches to 'End date' when range is enabled)
-        self.lbl_copy_main_date = ctk.CTkLabel(grid, text="Date (DD-MM-YYYY):")
-        self.lbl_copy_main_date.grid(row=5, column=0, padx=6, pady=6, sticky="w")
-        date_box = ctk.CTkFrame(grid, fg_color="transparent")
-        date_box.grid(row=5, column=1, padx=6, pady=6, sticky="w")
-        self.entry_copy_date = ctk.CTkEntry(date_box, width=120)
-        self.entry_copy_date.insert(0, datetime.now().strftime("%d-%m-%Y"))
-        self.entry_copy_date.pack(side="left")
-        ctk.CTkButton(
-            date_box,
-            text="Today",
-            width=55,
-            command=lambda: self._set_date_today(self.entry_copy_date)
-        ).pack(side="left", padx=3)
-        ctk.CTkButton(
-            date_box,
-            text="▼",
-            width=28,
-            command=lambda: self._step_date(self.entry_copy_date, -1)
-        ).pack(side="left", padx=2)
-        ctk.CTkButton(
-            date_box,
-            text="▲",
-            width=28,
-            command=lambda: self._step_date(self.entry_copy_date, 1)
-        ).pack(side="left", padx=2)
-
-        self.var_date_range = ctk.BooleanVar(value=False)
-        self.chk_date_range = ctk.CTkCheckBox(
-            grid,
-            text="Enter date range",
-            variable=self.var_date_range,
-            command=self._toggle_date_range
-        )
-        self.chk_date_range.grid(row=5, column=2, padx=14, pady=6, sticky="w")
-
-        # Trigger initial selection fill if accounts exist
-        self._on_copy_account_selected(self.combo_copy_account.get())
-
-        ctk.CTkButton(box, text="Fetch & prepare logs", fg_color=theme.ACCENT_BLUE, command=self._start_copy_user_fetch).pack(anchor="w", padx=14, pady=10)
 
     # --------------------------------------------------------------------------
     # Tab 4: Ignore List
@@ -1162,7 +908,7 @@ class UltimateApp:
         box = ctk.CTkFrame(self.tab_ignore)
         box.pack(fill="both", expand=True, padx=14, pady=14)
 
-        ctk.CTkLabel(box, text="Ignore list management (Add / Remove caches)", font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=14, pady=(12, 6))
+        section_header(box, "Ignore list management (Add / Remove caches)", "ignore", padx=14, pady=(12, 6))
 
         # Import buttons row (matching Bulk Logging design)
         import_row = ctk.CTkFrame(box, fg_color="transparent")
@@ -1194,7 +940,7 @@ class UltimateApp:
 
         ctk.CTkButton(
             btn_row,
-            text="Remove from ignore list (Unignore)",
+            text="Remove from ignore list",
             font=ctk.CTkFont(weight="bold"),
             fg_color=theme.ACCENT_GREEN,
             hover_color=theme.ACCENT_GREEN_HOVER,
@@ -1235,10 +981,6 @@ class UltimateApp:
                 if w is not None and hasattr(self, "txt_console"):
                     console_box = getattr(self.txt_console, "_textbox", self.txt_console)
                     if str(w).startswith(str(console_box)):
-                        return False
-                if w is not None and hasattr(self, "ai_thinking_budget_slider"):
-                    slider_canvas = getattr(self.ai_thinking_budget_slider, "_canvas", self.ai_thinking_budget_slider)
-                    if str(w).startswith(str(slider_canvas)) or w == self.ai_thinking_budget_slider:
                         return False
                 return True
             except Exception:
@@ -1327,6 +1069,7 @@ class UltimateApp:
             text="Application updates",
             font=ctk.CTkFont(weight="bold", size=14)
         ).pack(side="left")
+        help_button(hdr_frame, "updates").pack(side="left", padx=(8, 0))
 
         self.lbl_current_version_badge = ctk.CTkLabel(
             hdr_frame,
@@ -1359,7 +1102,7 @@ class UltimateApp:
 
         self.btn_check_updates = ctk.CTkButton(
             check_row,
-            text="🔍 Check for updates now",
+            text="Check for updates now",
             width=190,
             height=32,
             command=self._on_check_updates_clicked
@@ -1388,7 +1131,7 @@ class UltimateApp:
 
         self.lbl_update_title = ctk.CTkLabel(
             up_card_pad,
-            text="✨ New version available!",
+            text="New version available!",
             font=ctk.CTkFont(size=13, weight="bold"),
             text_color="#38bdf8",
             anchor="w"
@@ -1411,7 +1154,7 @@ class UltimateApp:
 
         self.btn_install_update = ctk.CTkButton(
             btn_action_row,
-            text="⬇️ Download and install update",
+            text="Download and install update",
             font=ctk.CTkFont(weight="bold"),
             height=34,
             fg_color=theme.ACCENT_GREEN,
@@ -1422,7 +1165,7 @@ class UltimateApp:
 
         self.btn_view_release_web = ctk.CTkButton(
             btn_action_row,
-            text="🌐 Release notes on GitHub",
+            text="Release notes on GitHub",
             height=34,
             fg_color="#475569",
             hover_color="#334155",
@@ -1432,7 +1175,7 @@ class UltimateApp:
 
         self.btn_restart_app = ctk.CTkButton(
             btn_action_row,
-            text="🔄 Restart application now",
+            text="Restart application now",
             font=ctk.CTkFont(weight="bold"),
             height=34,
             fg_color="#0284c7",
@@ -1460,7 +1203,7 @@ class UltimateApp:
         # 1. Accounts Section
         acc_sec = ctk.CTkFrame(scroll)
         acc_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(acc_sec, text="Geocaching accounts", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 4))
+        section_header(acc_sec, "Geocaching accounts", "accounts")
 
         # Accounts Listbox/View
         self.acc_display_frame = ctk.CTkFrame(acc_sec, fg_color="transparent")
@@ -1482,7 +1225,7 @@ class UltimateApp:
         # 2. Log Templates Section
         tmpl_sec = ctk.CTkFrame(scroll)
         tmpl_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(tmpl_sec, text="Log templates", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 4))
+        section_header(tmpl_sec, "Log templates", "log_templates")
 
         self.tmpl_display_frame = ctk.CTkFrame(tmpl_sec, fg_color="transparent")
         self.tmpl_display_frame.pack(fill="x", padx=12, pady=4)
@@ -1499,13 +1242,15 @@ class UltimateApp:
         # 3. Answer Templates Section
         ans_tmpl_sec = ctk.CTkFrame(scroll)
         ans_tmpl_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(ans_tmpl_sec, text="Answer templates (EarthCache / Virtual)", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 2))
-        ctk.CTkLabel(
+        section_header(ans_tmpl_sec, "Answer templates (EarthCache / Virtual)", "answer_templates", pady=(10, 2))
+        lbl_ans_desc = ctk.CTkLabel(
             ans_tmpl_sec,
             text="Templates for sending answers to cache owners. Use [...] where answers will be inserted, and {username} for your username.",
             font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED
-        ).pack(anchor="w", padx=12, pady=(0, 4))
+            text_color=theme.TEXT_MUTED, justify="left", anchor="w"
+        )
+        lbl_ans_desc.pack(anchor="w", padx=12, pady=(0, 4))
+        self._fit_wrap(lbl_ans_desc)
 
         self.ans_tmpl_display_frame = ctk.CTkFrame(ans_tmpl_sec, fg_color="transparent")
         self.ans_tmpl_display_frame.pack(fill="x", padx=12, pady=4)
@@ -1516,124 +1261,80 @@ class UltimateApp:
 
         ctk.CTkButton(add_ans_tmpl_frame, text="+ Add answer template", width=170, command=self._on_add_answer_template).pack(side="left", padx=4)
 
-        # 4. Filters Section
-        filter_sec = ctk.CTkFrame(scroll)
-        filter_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(filter_sec, text="Filters", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 4))
+        # 4. AI Assistant Settings Section
+        ai_sec = ctk.CTkFrame(scroll)
+        ai_sec.pack(fill="x", pady=6, padx=6)
+        section_header(ai_sec, "AI Assistant (EarthCache / Virtual Answers)", "ai", pady=(10, 2))
+        self.var_ai_enabled = ctk.BooleanVar(value=self.config.ai_features)
+        ctk.CTkCheckBox(ai_sec, text="Enable AI (answer drafting with an AI assistant)", variable=self.var_ai_enabled,
+                        command=self._on_toggle_ai_features).pack(anchor="w", padx=14, pady=(2, 6))
+        self.ai_body = ctk.CTkFrame(ai_sec, fg_color="transparent")
+        if self.config.ai_features:
+            self.ai_body.pack(fill="x")
 
-        filter_content = ctk.CTkFrame(filter_sec, fg_color="transparent")
-        filter_content.pack(fill="x", padx=12, pady=(4, 12))
-
-        self.var_omit_virtual = ctk.BooleanVar(value=self.config.filters.omit_virtual or self.config.filters.omit_webcam)
-        self.chk_omit_virtual = ctk.CTkCheckBox(
-            filter_content,
-            text="Omit Virtual caches (Virtual, Locationless, Webcam)",
-            font=ctk.CTkFont(size=13),
-            variable=self.var_omit_virtual,
-            command=self._on_toggle_filters
+        lbl_ai_intro = ctk.CTkLabel(
+            self.ai_body,
+            text="Save several AI assistants and choose the default one. Works with Google Gemini and any OpenAI-compatible "
+                 "service (OpenAI, Groq, OpenRouter, MetaCentrum, xAI Grok ...). Drag to reorder.",
+            font=ctk.CTkFont(size=12),
+            text_color=theme.TEXT_MUTED, wraplength=760, justify="left", anchor="w"
         )
-        self.chk_omit_virtual.pack(anchor="w", padx=4, pady=3)
+        lbl_ai_intro.pack(anchor="w", padx=12, pady=(0, 6))
+        self._fit_wrap(lbl_ai_intro)
 
-        self.var_omit_earth = ctk.BooleanVar(value=self.config.filters.omit_earthcache)
-        self.chk_omit_earth = ctk.CTkCheckBox(
-            filter_content,
-            text="Omit EarthCaches",
-            font=ctk.CTkFont(size=13),
-            variable=self.var_omit_earth,
-            command=self._on_toggle_filters
-        )
-        self.chk_omit_earth.pack(anchor="w", padx=4, pady=3)
+        # Saved assistants: Set default picks the one used for AI answers, Edit opens a pop-up, drag the handle to reorder
+        self.ai_profiles_frame = ctk.CTkFrame(self.ai_body, fg_color="transparent")
+        self.ai_profiles_frame.pack(fill="x", padx=12, pady=(0, 2))
+        ai_add_row = ctk.CTkFrame(self.ai_body, fg_color="transparent")
+        ai_add_row.pack(fill="x", padx=12, pady=(2, 4))
+        ctk.CTkButton(ai_add_row, text="+ Add assistant", width=140, command=self._add_ai_profile).pack(side="left", padx=4)
+        self.lbl_ai_hint = ctk.CTkLabel(
+            self.ai_body, text="", font=ctk.CTkFont(size=12), text_color=theme.ACCENT_YELLOW, wraplength=760, justify="left")
+        self._fit_wrap(self.lbl_ai_hint)
+        self.ai_hint_anchor = ctk.CTkFrame(self.ai_body, fg_color="transparent", height=1)
+        self.ai_hint_anchor.pack(fill="x")
 
-        self.var_omit_events = ctk.BooleanVar(value=self.config.filters.omit_events)
-        self.chk_omit_events = ctk.CTkCheckBox(
-            filter_content,
-            text="Omit Events (Event, Mega, Giga, CITO, Celebration, GPS Maze)",
-            font=ctk.CTkFont(size=13),
-            variable=self.var_omit_events,
-            command=self._on_toggle_filters
-        )
-        self.chk_omit_events.pack(anchor="w", padx=4, pady=3)
+        ai_grid = ctk.CTkFrame(self.ai_body, fg_color="transparent")
+        ai_grid.pack(fill="x", padx=12, pady=4)
 
-        self.var_omit_traditional = ctk.BooleanVar(value=self.config.filters.omit_traditional)
-        self.chk_omit_traditional = ctk.CTkCheckBox(
-            filter_content,
-            text="Omit Traditional caches",
-            font=ctk.CTkFont(size=13),
-            variable=self.var_omit_traditional,
-            command=self._on_toggle_filters
-        )
-        self.chk_omit_traditional.pack(anchor="w", padx=4, pady=3)
+        # Default Answer Source
+        ctk.CTkLabel(ai_grid, text="Default source:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, padx=6, pady=4, sticky="w")
+        self.ai_default_source_combo = ctk.CTkComboBox(ai_grid, values=["Note", "AI", "Blank"], width=160,
+                                                       command=self._on_default_source_changed)
+        source_val = (self.config.default_answer_source or "note").capitalize()
+        if source_val not in ["Note", "AI", "Blank"]:
+            source_val = "Note"
+        self.ai_default_source_combo.set(source_val)
+        self.ai_default_source_combo.grid(row=0, column=1, padx=6, pady=4, sticky="w")
 
-        self.var_omit_other = ctk.BooleanVar(value=self.config.filters.omit_other)
-        self.chk_omit_other = ctk.CTkCheckBox(
-            filter_content,
-            text="Omit Other caches (Mystery, Multi, Wherigo, Letterbox)",
-            font=ctk.CTkFont(size=13),
-            variable=self.var_omit_other,
-            command=self._on_toggle_filters
-        )
-        self.chk_omit_other.pack(anchor="w", padx=4, pady=3)
-
+        # System Prompts management
+        ctk.CTkLabel(self.ai_body, text="AI System Prompts (Multilingual / Custom):", font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=12, pady=(12, 4))
         ctk.CTkLabel(
-            filter_content,
-            text="💡 Automatically skips selected cache types during Coordinate Upload, Bulk Logging, and Copy User.",
-            font=ctk.CTkFont(size=11),
-            text_color=theme.TEXT_MUTED
-        ).pack(anchor="w", padx=4, pady=(2, 4))
-
-        # 4. Safety & Delays Section
-        safety_sec = ctk.CTkFrame(scroll)
-        safety_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(safety_sec, text="Safety & anti-detection pacing", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 4))
-
-        ctk.CTkLabel(
-            safety_sec,
-            text="💡 Tip: If you are not sure what you are doing, do not modify these values. The default timings are carefully tuned to prevent rate limits and bot challenges.",
-            font=ctk.CTkFont(size=11),
+            self.ai_body,
+            text="Manage system prompts for different languages. You can assign a specific prompt to each Answer Template.",
+            font=ctk.CTkFont(size=12),
             text_color=theme.TEXT_MUTED
         ).pack(anchor="w", padx=12, pady=(0, 6))
 
-        s_grid = ctk.CTkFrame(safety_sec, fg_color="transparent")
-        s_grid.pack(anchor="w", padx=12, pady=6)
+        self.sys_prompt_display_frame = ctk.CTkFrame(self.ai_body, fg_color="transparent")
+        self.sys_prompt_display_frame.pack(fill="x", padx=12, pady=4)
+        self._refresh_sys_prompts_view()
 
-        ctk.CTkLabel(s_grid, text="Min delay (sec):").grid(row=0, column=0, padx=6, pady=4, sticky="w")
-        self.entry_min_delay = ctk.CTkEntry(s_grid, width=80)
-        self.entry_min_delay.insert(0, str(self.config.safety.min_delay_seconds))
-        self.entry_min_delay.grid(row=0, column=1, padx=6, pady=4)
+        add_sys_prompt_frame = ctk.CTkFrame(self.ai_body, fg_color="transparent")
+        add_sys_prompt_frame.pack(fill="x", padx=12, pady=(4, 10))
 
-        ctk.CTkLabel(s_grid, text="Max delay (sec):").grid(row=0, column=2, padx=12, pady=4, sticky="w")
-        self.entry_max_delay = ctk.CTkEntry(s_grid, width=80)
-        self.entry_max_delay.insert(0, str(self.config.safety.max_delay_seconds))
-        self.entry_max_delay.grid(row=0, column=3, padx=6, pady=4)
-
-        ctk.CTkLabel(s_grid, text="Breather interval (every N caches):").grid(row=1, column=0, padx=6, pady=4, sticky="w")
-        self.entry_breather_interval = ctk.CTkEntry(s_grid, width=80)
-        self.entry_breather_interval.insert(0, str(self.config.safety.breather_interval))
-        self.entry_breather_interval.grid(row=1, column=1, padx=6, pady=4)
-
-        ctk.CTkLabel(s_grid, text="Breather duration (sec):").grid(row=1, column=2, padx=12, pady=4, sticky="w")
-        self.entry_breather_dur = ctk.CTkEntry(s_grid, width=80)
-        self.entry_breather_dur.insert(0, str(self.config.safety.breather_duration_seconds))
-        self.entry_breather_dur.grid(row=1, column=3, padx=6, pady=4)
-
-        ctk.CTkButton(
-            safety_sec,
-            text="Set defaults",
-            width=110,
-            height=28,
-            fg_color=theme.ACCENT_BLUE,
-            command=self._on_set_safety_defaults
-        ).pack(anchor="w", padx=18, pady=(4, 12))
+        ctk.CTkButton(add_sys_prompt_frame, text="+ Add system prompt", width=160, command=self._on_add_system_prompt).pack(side="left", padx=4)
+        ctk.CTkButton(add_sys_prompt_frame, text="↺ Reset default prompts", width=160, fg_color=theme.CARD_BORDER, hover_color=theme.CARD_BG, command=self._on_reset_system_prompts).pack(side="left", padx=4)
 
         # 5. Geodeep Notes Section
         geodeep_sec = ctk.CTkFrame(scroll)
         geodeep_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(geodeep_sec, text="Geodeep notes", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 4))
+        section_header(geodeep_sec, "Geodeep notes", "geodeep")
 
         ctk.CTkLabel(
             geodeep_sec,
             text="Select which fields from Geodeep notes to include in personal notes uploaded to the web.\n"
-                 "💡 Leaving all options unchecked copies notes as-is without any modifications.",
+                 "Leaving all options unchecked copies notes as-is without any modifications.",
             font=ctk.CTkFont(size=11),
             text_color=theme.TEXT_MUTED,
             justify="left"
@@ -1682,186 +1383,89 @@ class UltimateApp:
         )
         self.chk_geodeep_notes.pack(anchor="w", padx=4, pady=3)
 
-        # 7. AI Assistant Settings Section
-        ai_sec = ctk.CTkFrame(scroll)
-        ai_sec.pack(fill="x", pady=6, padx=6)
-        ctk.CTkLabel(ai_sec, text="AI Assistant (EarthCache / Virtual Answers)", font=ctk.CTkFont(weight="bold", size=14)).pack(anchor="w", padx=12, pady=(10, 2))
-        ctk.CTkLabel(
-            ai_sec,
-            text="Configure AI to generate concise answers from cache listings and notes. Supports OpenAI, MetaCentrum (CESNET / vLLM), and Google Gemini.",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED
-        ).pack(anchor="w", padx=12, pady=(0, 6))
+        # 6. Safety & Delays Section (last in the list)
+        safety_sec = ctk.CTkFrame(scroll)
+        safety_sec.pack(fill="x", pady=6, padx=6)
+        section_header(safety_sec, "Safety & anti-detection pacing", "safety")
 
-        ai_grid = ctk.CTkFrame(ai_sec, fg_color="transparent")
-        ai_grid.pack(fill="x", padx=12, pady=4)
-
-        # Provider
-        ctk.CTkLabel(ai_grid, text="Provider:", font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, padx=6, pady=4, sticky="w")
-        self.ai_provider_combo = ctk.CTkComboBox(
-            ai_grid,
-            values=["OpenAI / MetaCentrum / Custom", "Google Gemini"],
-            width=260,
-            command=self._on_ai_provider_changed
+        lbl_safety_tip = ctk.CTkLabel(
+            safety_sec,
+            text="Tip: If you are not sure what you are doing, do not modify these values. The default timings are carefully tuned to prevent rate limits and bot challenges.",
+            font=ctk.CTkFont(size=11),
+            text_color=theme.TEXT_MUTED, justify="left", anchor="w"
         )
-        current_prov = "Google Gemini" if self.config.ai.provider == "gemini" else "OpenAI / MetaCentrum / Custom"
-        self.ai_provider_combo.set(current_prov)
-        self.ai_provider_combo.grid(row=0, column=1, padx=6, pady=4, sticky="w")
+        lbl_safety_tip.pack(anchor="w", padx=12, pady=(0, 6))
+        self._fit_wrap(lbl_safety_tip)
 
-        # Base URL
-        ctk.CTkLabel(ai_grid, text="Base URL (optional):", font=ctk.CTkFont(weight="bold")).grid(row=1, column=0, padx=6, pady=4, sticky="w")
-        self.ai_base_url_entry = ctk.CTkEntry(ai_grid, width=380, placeholder_text="e.g. https://llm.metacentrum.cz/v1 (leave empty for OpenAI)")
-        self.ai_base_url_entry.insert(0, self.config.ai.base_url)
-        self.ai_base_url_entry.grid(row=1, column=1, padx=6, pady=4, sticky="w")
+        s_grid = ctk.CTkFrame(safety_sec, fg_color="transparent")
+        s_grid.pack(anchor="w", padx=12, pady=6)
 
-        # Model
-        ctk.CTkLabel(ai_grid, text="Model name:", font=ctk.CTkFont(weight="bold")).grid(row=2, column=0, padx=6, pady=4, sticky="w")
-        self.ai_model_entry = ctk.CTkEntry(ai_grid, width=260, placeholder_text="e.g. gpt-4o-mini or Qwen/Qwen2.5-72B-Instruct")
-        self.ai_model_entry.insert(0, self.config.ai.model or "gpt-4o-mini")
-        self.ai_model_entry.bind("<KeyRelease>", lambda e: self._update_thinking_budget_slider_limits())
-        self.ai_model_entry.bind("<FocusOut>", lambda e: self._update_thinking_budget_slider_limits())
-        self.ai_model_entry.grid(row=2, column=1, padx=6, pady=4, sticky="w")
+        ctk.CTkLabel(s_grid, text="Min delay (sec):").grid(row=0, column=0, padx=6, pady=4, sticky="w")
+        self.entry_min_delay = ctk.CTkEntry(s_grid, width=80)
+        self.entry_min_delay.insert(0, str(self.config.safety.min_delay_seconds))
+        self.entry_min_delay.grid(row=0, column=1, padx=6, pady=4)
 
-        # API Key
-        ctk.CTkLabel(ai_grid, text="API Key:", font=ctk.CTkFont(weight="bold")).grid(row=3, column=0, padx=6, pady=4, sticky="w")
-        key_box = ctk.CTkFrame(ai_grid, fg_color="transparent")
-        key_box.grid(row=3, column=1, padx=6, pady=4, sticky="w")
-        self.ai_key_entry = ctk.CTkEntry(key_box, width=320, show="*", placeholder_text="Enter API key or MetaCentrum token...")
-        self.ai_key_entry.insert(0, self.config.ai.api_key)
-        self.ai_key_entry.pack(side="left")
-        self.btn_toggle_ai_key = ctk.CTkButton(key_box, text="👁", width=36, command=self._toggle_ai_key_visibility)
-        self.btn_toggle_ai_key.pack(side="left", padx=4)
+        ctk.CTkLabel(s_grid, text="Max delay (sec):").grid(row=0, column=2, padx=12, pady=4, sticky="w")
+        self.entry_max_delay = ctk.CTkEntry(s_grid, width=80)
+        self.entry_max_delay.insert(0, str(self.config.safety.max_delay_seconds))
+        self.entry_max_delay.grid(row=0, column=3, padx=6, pady=4)
 
-        # Default Answer Source
-        ctk.CTkLabel(ai_grid, text="Default source:", font=ctk.CTkFont(weight="bold")).grid(row=4, column=0, padx=6, pady=4, sticky="w")
-        self.ai_default_source_combo = ctk.CTkComboBox(ai_grid, values=["Note", "AI", "Blank"], width=160)
-        source_val = (self.config.default_answer_source or "note").capitalize()
-        if source_val not in ["Note", "AI", "Blank"]:
-            source_val = "Note"
-        self.ai_default_source_combo.set(source_val)
-        self.ai_default_source_combo.grid(row=4, column=1, padx=6, pady=4, sticky="w")
+        ctk.CTkLabel(s_grid, text="Breather interval (every N caches):").grid(row=1, column=0, padx=6, pady=4, sticky="w")
+        self.entry_breather_interval = ctk.CTkEntry(s_grid, width=80)
+        self.entry_breather_interval.insert(0, str(self.config.safety.breather_interval))
+        self.entry_breather_interval.grid(row=1, column=1, padx=6, pady=4)
 
-        # Thinking Budget Slider
-        ctk.CTkLabel(ai_grid, text="Thinking budget:", font=ctk.CTkFont(weight="bold")).grid(row=5, column=0, padx=6, pady=4, sticky="w")
-        tb_box = ctk.CTkFrame(ai_grid, fg_color="transparent")
-        tb_box.grid(row=5, column=1, padx=6, pady=4, sticky="w")
+        ctk.CTkLabel(s_grid, text="Breather duration (sec):").grid(row=1, column=2, padx=12, pady=4, sticky="w")
+        self.entry_breather_dur = ctk.CTkEntry(s_grid, width=80)
+        self.entry_breather_dur.insert(0, str(self.config.safety.breather_duration_seconds))
+        self.entry_breather_dur.grid(row=1, column=3, padx=6, pady=4)
+        for entry in self._safety_entries():
+            entry.bind("<FocusOut>", self._apply_safety)
+            entry.bind("<Return>", self._apply_safety)
 
-        init_budget = getattr(self.config.ai, "thinking_budget", 1024)
-        self.ai_thinking_budget_slider = ctk.CTkSlider(
-            tb_box,
-            from_=0,
-            to=8192,
-            number_of_steps=64,
-            width=220,
-            command=self._on_thinking_budget_changed
-        )
-        self.ai_thinking_budget_slider.set(init_budget)
-        self.ai_thinking_budget_slider.pack(side="left")
-
-        self.lbl_thinking_budget = ctk.CTkLabel(tb_box, text=self._format_thinking_budget(init_budget), font=ctk.CTkFont(size=12))
-        self.lbl_thinking_budget.pack(side="left", padx=10)
-        self._update_thinking_budget_slider_limits()
-
-        # Dampened mouse wheel handler for thinking budget slider
-        self._last_slider_wheel_time = 0.0
-        self._last_slider_wheel_dir = 0
-
-        def _on_slider_mousewheel(event):
-            try:
-                if self.ai_thinking_budget_slider.cget("state") == "disabled":
-                    return "break"
-                raw_delta = getattr(event, "delta", 0)
-                if not raw_delta and getattr(event, "num", None) in (4, 5):
-                    direction = 1 if event.num == 4 else -1
-                else:
-                    val = int(raw_delta)
-                    if abs(val) > 1000:
-                        raw = val & 0xFFFFFFFF
-                        delta_y = raw & 0xFFFF
-                        if delta_y >= 0x8000:
-                            delta_y -= 0x10000
-                        direction = -1 if delta_y > 0 else (1 if delta_y < 0 else 0)
-                    else:
-                        direction = 1 if val > 0 else (-1 if val < 0 else 0)
-
-                if direction == 0:
-                    return "break"
-
-                import time
-                now = time.time()
-                time_diff = now - self._last_slider_wheel_time
-                if direction != self._last_slider_wheel_dir or time_diff > 0.07:
-                    self._last_slider_wheel_time = now
-                    self._last_slider_wheel_dir = direction
-
-                    cur_tokens = int(round(self.ai_thinking_budget_slider.get() / 128.0) * 128)
-                    max_tokens = int(self.ai_thinking_budget_slider.cget("to"))
-                    min_tokens = int(self.ai_thinking_budget_slider.cget("from_"))
-                    new_tokens = max(min_tokens, min(max_tokens, cur_tokens + (128 * direction)))
-
-                    self.ai_thinking_budget_slider.set(new_tokens)
-                    self._on_thinking_budget_changed(new_tokens)
-            except Exception:
-                pass
-            return "break"
-
-        self.ai_thinking_budget_slider.bind("<MouseWheel>", _on_slider_mousewheel)
-        self.ai_thinking_budget_slider._canvas.bind("<MouseWheel>", _on_slider_mousewheel)
-        self.ai_thinking_budget_slider.bind("<Button-4>", _on_slider_mousewheel)
-        self.ai_thinking_budget_slider._canvas.bind("<Button-4>", _on_slider_mousewheel)
-        self.ai_thinking_budget_slider.bind("<Button-5>", _on_slider_mousewheel)
-        self.ai_thinking_budget_slider._canvas.bind("<Button-5>", _on_slider_mousewheel)
-
-        # System Prompts management
-        ctk.CTkLabel(ai_sec, text="AI System Prompts (Multilingual / Custom):", font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=12, pady=(12, 4))
-        ctk.CTkLabel(
-            ai_sec,
-            text="Manage system prompts for different languages. You can assign a specific prompt to each Answer Template.",
-            font=ctk.CTkFont(size=12),
-            text_color=theme.TEXT_MUTED
-        ).pack(anchor="w", padx=12, pady=(0, 6))
-
-        self.sys_prompt_display_frame = ctk.CTkFrame(ai_sec, fg_color="transparent")
-        self.sys_prompt_display_frame.pack(fill="x", padx=12, pady=4)
-        self._refresh_sys_prompts_view()
-
-        add_sys_prompt_frame = ctk.CTkFrame(ai_sec, fg_color="transparent")
-        add_sys_prompt_frame.pack(fill="x", padx=12, pady=(4, 10))
-
-        ctk.CTkButton(add_sys_prompt_frame, text="+ Add system prompt", width=160, command=self._on_add_system_prompt).pack(side="left", padx=4)
-        ctk.CTkButton(add_sys_prompt_frame, text="↺ Reset default prompts", width=160, fg_color=theme.CARD_BORDER, hover_color=theme.CARD_BG, command=self._on_reset_system_prompts).pack(side="left", padx=4)
-
-        # Test Connection button
-        btn_ai_row = ctk.CTkFrame(ai_sec, fg_color="transparent")
-        btn_ai_row.pack(fill="x", padx=12, pady=(6, 12))
-        self.btn_test_ai = ctk.CTkButton(
-            btn_ai_row,
-            text="Test AI Connection",
-            width=160,
-            fg_color=theme.CARD_BORDER,
-            hover_color=theme.CARD_BG,
-            command=self._on_test_ai_connection
-        )
-        self.btn_test_ai.pack(side="left", padx=4)
-        self.lbl_ai_test_status = ctk.CTkLabel(btn_ai_row, text="", text_color=theme.TEXT_MUTED)
-        self.lbl_ai_test_status.pack(side="left", padx=10)
-
-        # Save Configuration Button
         ctk.CTkButton(
-            scroll,
-            text="Save configuration",
-            font=ctk.CTkFont(weight="bold", size=14),
-            fg_color=theme.ACCENT_GREEN,
-            hover_color=theme.ACCENT_GREEN_HOVER,
-            height=40,
-            command=self._save_settings
-        ).pack(anchor="w", padx=12, pady=14)
+            safety_sec,
+            text="Set defaults",
+            width=110,
+            height=28,
+            fg_color=theme.ACCENT_BLUE,
+            command=self._on_set_safety_defaults
+        ).pack(anchor="w", padx=18, pady=(4, 12))
+
+        # 7. Where the settings live (last in the list)
+        file_sec = ctk.CTkFrame(scroll)
+        file_sec.pack(fill="x", pady=6, padx=6)
+        section_header(file_sec, "Configuration file", None)
+        lbl_cfg_path = ctk.CTkLabel(
+            file_sec, text=self.config_mgr.config_file, font=ctk.CTkFont(size=11),
+            text_color=theme.TEXT_MUTED, justify="left", anchor="w",
+        )
+        lbl_cfg_path.pack(anchor="w", padx=12, pady=(0, 6))
+        self._fit_wrap(lbl_cfg_path)
+        self.btn_copy_cfg_path = ctk.CTkButton(
+            file_sec, text="Copy config file path", width=160, height=28,
+            fg_color=theme.ACCENT_BLUE, command=self._copy_config_path,
+        )
+        self.btn_copy_cfg_path.pack(anchor="w", padx=18, pady=(0, 12))
+
+        self._refresh_ai_profiles_view()
+        self._update_ai_hint()
+
+    def _copy_config_path(self):
+        """Put the full path of config.json on the clipboard (it may be next to the exe or in AppData)."""
+        path = self.config_mgr.config_file
+        self.root.clipboard_clear()
+        self.root.clipboard_append(path)
+        self.root.update_idletasks()      # macOS/Windows keep the text after the app is closed only if flushed
+        self.btn_copy_cfg_path.configure(text="Copied ✓")
+        self.root.after(1500, lambda: self.btn_copy_cfg_path.winfo_exists()
+                        and self.btn_copy_cfg_path.configure(text="Copy config file path"))
 
     def _refresh_accounts_view(self):
         for widget in self.acc_display_frame.winfo_children():
             widget.destroy()
 
-        self._acc_rows = []
+        self._acc_drag.reset()
 
         if not self.config.accounts:
             ctk.CTkLabel(self.acc_display_frame, text="No accounts registered. Add one below.", text_color=theme.TEXT_MUTED).pack(anchor="w", pady=4)
@@ -1871,7 +1475,6 @@ class UltimateApp:
         for idx, acc in enumerate(self.config.accounts):
             row = ctk.CTkFrame(self.acc_display_frame, fg_color=theme.CARD_BG, corner_radius=6, border_width=1, border_color=theme.CARD_BORDER)
             row.pack(fill="x", pady=2)
-            self._acc_rows.append((row, idx))
 
             # Drag handle
             drag_handle = ctk.CTkLabel(row, text=" ☰ ", font=ctk.CTkFont(size=14, weight="bold"), text_color=theme.TEXT_MUTED, cursor="fleur")
@@ -1879,16 +1482,10 @@ class UltimateApp:
 
             def_tag = " (DEFAULT)" if acc.is_default else ""
             pwd_tag = "" if acc.password else " [Copy only / no pwd]"
-            lbl = ctk.CTkLabel(row, text=f"#{acc.id}: {acc.username}{pwd_tag}{def_tag}", font=ctk.CTkFont(weight="bold"))
+            lbl = ctk.CTkLabel(row, text=f"{acc.username}{pwd_tag}{def_tag}", font=ctk.CTkFont(weight="bold"))
             lbl.pack(side="left", padx=6, pady=6)
 
-            # Bind drag & drop
-            drag_handle.bind("<Button-1>", lambda e, i=idx: self._on_acc_drag_start(e, i))
-            drag_handle.bind("<B1-Motion>", self._on_acc_drag_motion)
-            drag_handle.bind("<ButtonRelease-1>", self._on_acc_drag_release)
-            lbl.bind("<Button-1>", lambda e, i=idx: self._on_acc_drag_start(e, i))
-            lbl.bind("<B1-Motion>", self._on_acc_drag_motion)
-            lbl.bind("<ButtonRelease-1>", self._on_acc_drag_release)
+            self._acc_drag.add_row(row, idx, drag_handle, lbl)
 
             del_btn = ctk.CTkButton(
                 row,
@@ -1922,67 +1519,13 @@ class UltimateApp:
                 )
                 set_def_btn.pack(side="right", padx=4)
 
-    def _on_acc_drag_start(self, event, idx: int):
-        self._drag_acc_idx = idx
-        if 0 <= idx < len(self._acc_rows):
-            row_frame, _ = self._acc_rows[idx]
-            row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-
-    def _on_acc_drag_motion(self, event):
-        if self._drag_acc_idx is None:
-            return
-        target_idx = self._find_acc_drop_target(event.y_root)
-        for row_frame, i in self._acc_rows:
-            if i == self._drag_acc_idx:
-                row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-            elif i == target_idx:
-                row_frame.configure(border_color=theme.ACCENT_GREEN, border_width=2)
-            else:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-
-    def _find_acc_drop_target(self, y_root: int) -> Optional[int]:
-        for row_frame, idx in self._acc_rows:
-            try:
-                ry = row_frame.winfo_rooty()
-                rh = row_frame.winfo_height()
-                if ry <= y_root <= ry + rh:
-                    return idx
-            except Exception:
-                pass
-        return None
-
-    def _on_acc_drag_release(self, event):
-        if self._drag_acc_idx is None:
-            return
-        src_idx = self._drag_acc_idx
-        self._drag_acc_idx = None
-        target_idx = self._find_acc_drop_target(event.y_root)
-
-        for row_frame, _ in self._acc_rows:
-            try:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-            except Exception:
-                pass
-
-        if target_idx is not None and target_idx != src_idx and 0 <= target_idx < len(self.config.accounts):
-            acc = self.config.accounts.pop(src_idx)
-            self.config.accounts.insert(target_idx, acc)
-            self.config_mgr.renumber_accounts()
-            self._refresh_accounts_view()
-            self._refresh_header_combo()
-            self._refresh_copy_account_combo()
-            self.log(f"Moved account '{acc.username}' to position #{target_idx + 1}.", "info")
-
-    def _on_move_account(self, idx: int, delta: int):
-        new_idx = idx + delta
-        if 0 <= new_idx < len(self.config.accounts):
-            acc = self.config.accounts.pop(idx)
-            self.config.accounts.insert(new_idx, acc)
-            self.config_mgr.renumber_accounts()
-            self._refresh_accounts_view()
-            self._refresh_header_combo()
-            self._refresh_copy_account_combo()
-            self.log(f"Moved account '{acc.username}' to position #{new_idx + 1}.", "info")
+    def _move_account(self, src_idx: int, target_idx: int):
+        acc = self.config.accounts.pop(src_idx)
+        self.config.accounts.insert(target_idx, acc)
+        self.config_mgr.renumber_accounts()
+        self._refresh_accounts_view()
+        self._refresh_header_combo()
+        self.log(f"Moved account '{acc.username}'.", "info")
 
     def _center_toplevel(self, toplevel, width: int, height: int):
         self.root.update_idletasks()
@@ -2008,7 +1551,7 @@ class UltimateApp:
 
         self._center_toplevel(dialog, 380, 280)
 
-        ctk.CTkLabel(dialog, text=f"Edit account #{target_acc.id}", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(16, 12))
+        ctk.CTkLabel(dialog, text=f"Edit account '{target_acc.username}'", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(16, 12))
 
         form = ctk.CTkFrame(dialog, fg_color="transparent")
         form.pack(fill="x", padx=24, pady=4)
@@ -2051,7 +1594,6 @@ class UltimateApp:
             self.config_mgr.save()
             self._refresh_accounts_view()
             self._refresh_header_combo()
-            self._refresh_copy_account_combo()
             self.log(f"Account '{old_user}' updated to '{new_user}'.", "success")
             dialog.destroy()
 
@@ -2150,6 +1692,10 @@ class UltimateApp:
         def worker():
             try:
                 self.client = GeocachingClient()
+                # HTTP 429 -> cancellable exponential backoff (30/60/120 s), then the request is repeated
+                self.client.rate_limit_handler = lambda attempt, retry_after: self.safety.rate_limit_wait(
+                    attempt, retry_after, lambda m: self.log(m, "warning")
+                )
                 default_acc = self.config_mgr.get_default_account()
                 target_user = default_acc.username if default_acc else None
 
@@ -2157,7 +1703,6 @@ class UltimateApp:
                     success, msg = self.client.switch_account(target_user, default_acc.password if default_acc else None)
                     if success:
                         self.root.after(0, lambda: self._update_status_badge(True, f"● Connected as {target_user}"))
-                        self.root.after(0, self._refresh_copy_account_combo)
                         self.log(f"Session active for user '{target_user}'.", "success")
                     elif default_acc and default_acc.password:
                         self.root.after(0, lambda: self._update_status_badge(False, "● Not connected"))
@@ -2169,7 +1714,6 @@ class UltimateApp:
                     if self.client.is_logged_in():
                         user = self.client.logged_in_username or "User"
                         self.root.after(0, lambda: self._update_status_badge(True, f"● Connected as {user}"))
-                        self.root.after(0, self._refresh_copy_account_combo)
                         self.log(f"Session restored from saved cookies for user '{user}'.", "success")
                     else:
                         self.root.after(0, lambda: self._update_status_badge(False, "● No account"))
@@ -2217,7 +1761,6 @@ class UltimateApp:
         if not acc:
             return
         self.log(f"Switched account to '{acc.username}'.", "info")
-        self._refresh_copy_account_combo()
 
         def worker():
             self.root.after(0, lambda: self._update_status_badge(None, f"● Connecting as {acc.username}..."))
@@ -2309,15 +1852,7 @@ class UltimateApp:
             orig_count = len(self.loaded_waypoints)
             self.loaded_waypoints = [
                 w for w in self.loaded_waypoints
-                if not is_cache_filtered(
-                    w.cache_type,
-                    omit_virtual=f_cfg.omit_virtual,
-                    omit_earth=f_cfg.omit_earth,
-                    omit_events=f_cfg.omit_events,
-                    omit_webcam=f_cfg.omit_webcam,
-                    omit_traditional=f_cfg.omit_traditional,
-                    omit_other=f_cfg.omit_other
-                )
+                if not f_cfg.is_excluded(w.cache_type)
             ]
             omitted = orig_count - len(self.loaded_waypoints)
             filter_msg = f" ({omitted} omitted by filter)" if omitted else ""
@@ -2342,8 +1877,8 @@ class UltimateApp:
                 if state:
                     fname = os.path.basename(state.file_path) or "GPX batch"
                     done = len(state.completed_gccodes)
-                    self.lbl_resume_info.configure(
-                        text=f"⚠️ Unfinished upload detected: '{fname}' ({done}/{state.total} caches processed)."
+                    self.frame_resume_coords.set_text(
+                        f"Unfinished upload detected: '{fname}' ({done}/{state.total} caches processed)."
                     )
                     self.frame_resume_coords.pack(fill="x", pady=6, padx=6, before=self.coords_opt_frame)
             else:
@@ -2355,8 +1890,8 @@ class UltimateApp:
                 log_state = self.checkpoint_mgr.load_active_logging_run()
                 if log_state:
                     done = len(log_state.completed_gccodes)
-                    self.lbl_resume_logging_info.configure(
-                        text=f"⚠️ Unfinished bulk logging detected: {done}/{log_state.total} caches logged ({log_state.log_type_key})."
+                    self.frame_resume_logging.set_text(
+                        f"Unfinished bulk logging detected: {done}/{log_state.total} caches logged ({log_state.log_type_key})."
                     )
                     self.frame_resume_logging.pack(fill="x", pady=6, padx=6, before=self.btn_log_start.master)
             else:
@@ -2401,10 +1936,11 @@ class UltimateApp:
             return
 
         self.txt_gc_codes.delete("1.0", "end")
-        self.txt_gc_codes.insert("1.0", " ".join(state.all_gccodes))
+        self.txt_gc_codes.insert("1.0", self._dated_codes_text(state.all_gccodes, state.code_dates))
         if state.date_str:
             self.entry_date.delete(0, "end")
             self.entry_date.insert(0, state.date_str)
+            self._refresh_log_date_arrows()
         if state.log_text:
             self.txt_log_message.delete("1.0", "end")
             self.txt_log_message.insert("1.0", state.log_text)
@@ -2442,7 +1978,7 @@ class UltimateApp:
 
         self.is_running = True
         self.btn_coords_start.configure(state="disabled")
-        self.btn_coords_pause.configure(state="normal", text="⏸ Pause")
+        self.btn_coords_pause.configure(state="normal", text="Pause")
         self.btn_coords_stop.configure(state="normal")
         self.progress_bar.set(0)
 
@@ -2463,7 +1999,7 @@ class UltimateApp:
 
         def worker():
             try:
-                f_cfg = self.config.filters
+                f_cfg = copy.deepcopy(self.config.filters)  # snapshot: toggling icons mid-run must not change this run
                 res = uploader.run(
                     self.loaded_waypoints,
                     mode=mode,
@@ -2473,12 +2009,7 @@ class UltimateApp:
                     on_log=self.log,
                     source_file_path=source_path,
                     resume=resume,
-                    omit_virtual=f_cfg.omit_virtual,
-                    omit_earth=f_cfg.omit_earth,
-                    omit_events=f_cfg.omit_events,
-                    omit_webcam=f_cfg.omit_webcam,
-                    omit_traditional=f_cfg.omit_traditional,
-                    omit_other=f_cfg.omit_other,
+                    filters=f_cfg,
                     geodeep_config=self.config.geodeep_notes
                 )
                 self.root.after(0, self._reset_controls)
@@ -2491,6 +2022,7 @@ class UltimateApp:
             finally:
                 self.root.after(0, self._reset_controls)
                 self.root.after(0, self._check_active_checkpoint)
+                self.root.after(0, self.answer_window.reset)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2521,15 +2053,7 @@ class UltimateApp:
                 if f_cfg.has_any_enabled:
                     items = [
                         it for it in items
-                        if not is_cache_filtered(
-                            it.cache_type,
-                            omit_virtual=f_cfg.omit_virtual,
-                            omit_earth=f_cfg.omit_earth,
-                            omit_events=f_cfg.omit_events,
-                            omit_webcam=f_cfg.omit_webcam,
-                            omit_traditional=f_cfg.omit_traditional,
-                            omit_other=f_cfg.omit_other
-                        )
+                        if not f_cfg.is_excluded(it.cache_type)
                     ]
                     total_omitted += (orig_c - len(items))
                 codes = [it.gccode for it in items if it.gccode]
@@ -2728,25 +2252,7 @@ class UltimateApp:
                                 c_type = c.get("geocacheType")
                                 t_name = c_type.get("name") if isinstance(c_type, dict) else c_type
                                 t_id = c_type.get("id") if isinstance(c_type, dict) else None
-                                is_filt = is_cache_filtered(
-                                    t_name,
-                                    omit_virtual=f_cfg.omit_virtual,
-                                    omit_earth=f_cfg.omit_earth,
-                                    omit_events=f_cfg.omit_events,
-                                    omit_webcam=f_cfg.omit_webcam,
-                                    omit_traditional=f_cfg.omit_traditional,
-                                    omit_other=f_cfg.omit_other
-                                )
-                                if not is_filt and t_id is not None:
-                                    is_filt = is_cache_filtered(
-                                        t_id,
-                                        omit_virtual=f_cfg.omit_virtual,
-                                        omit_earth=f_cfg.omit_earth,
-                                        omit_events=f_cfg.omit_events,
-                                        omit_webcam=f_cfg.omit_webcam,
-                                        omit_traditional=f_cfg.omit_traditional,
-                                        omit_other=f_cfg.omit_other
-                                    )
+                                is_filt = f_cfg.is_excluded(t_id, t_name)
                                 if not is_filt:
                                     filtered_caches.append(c)
 
@@ -2809,21 +2315,66 @@ class UltimateApp:
         # Trigger initial background load of profile lists
         trigger_refresh()
 
+    def _answer_kwargs(self) -> Dict[str, Any]:
+        """Arguments that switch on sending answers to EarthCache / Virtual Cache owners for a run."""
+        mode = self._effective_answer_mode()
+        return {
+            "answer_mode": mode,
+            "answer_templates": self.config.answer_templates,
+            "selected_template_name": self.config.selected_answer_template,
+            "default_answer_source": self.config.default_answer_source,
+            "on_ask_answer": (lambda payload: self._on_worker_ask_answer(payload, send_log=(mode == "log"))) if mode != "off" else None,
+        }
+
+    def _read_edit_fields(self) -> Optional[Dict[str, Any]]:
+        """Type / date / text for Edit logs and Send drafts ('[Keep original]' / empty date = leave unchanged).
+        Returns None (after a warning) when the date is not valid."""
+        display_name = self.combo_log_type.get()
+        keep_type = display_name == self.KEEP_ORIGINAL
+        type_key = None
+        if not keep_type:
+            type_key = next((k for k, v in LOG_TYPE_NAMES.items() if v == display_name), None)
+        log_text = self.txt_log_message.get("1.0", "end").strip()
+        keep_text = log_text.startswith("[Keep") or not log_text
+
+        date_text = self.entry_date.get().strip()
+        keep_date = not date_text
+        date_str = None
+        if date_text:
+            date_str = self._parse_to_iso_date(date_text)
+            try:
+                parsed = datetime.strptime(date_str, "%Y-%m-%d").date()
+            except ValueError:
+                messagebox.showwarning("Log date", "Enter the log date as DD-MM-YYYY (or leave it empty to keep the original).", parent=self.root)
+                return None
+            if parsed > datetime.now().date():
+                messagebox.showwarning("Log date", "A log cannot be dated in the future.", parent=self.root)
+                return None
+        if self._effective_answer_mode() == "only":      # nothing is logged or changed
+            keep_type = keep_text = keep_date = True
+        return {"type_key": type_key, "log_text": log_text, "date_str": date_str,
+                "keep_type": keep_type, "keep_text": keep_text, "keep_date": keep_date}
+
     def _start_bulk_logging(self, resume: bool = False):
         if self.is_running:
             return
 
         mode = self.logger_mode_var.get() if hasattr(self, "logger_mode_var") else "CREATE"
 
-        # 0. DRAFTS Mode (Send drafts)
+        # 0. DRAFTS Mode (Send drafts): publishes the drafts of the account, optionally changing type / date / text
         if mode in ("DRAFTS", "CONCEPTS"):
+            fields = self._read_edit_fields()
+            if fields is None:
+                return
             self.is_running = True
             self.btn_log_start.configure(state="disabled")
-            self.btn_log_pause.configure(state="normal", text="⏸ Pause")
+            self.btn_log_pause.configure(state="normal", text="Pause")
             self.btn_log_stop.configure(state="normal")
             self.progress_bar.set(0)
 
             logger = CacheLogger(self.client, self.safety)
+            answers = self._answer_kwargs()
+            f_cfg = copy.deepcopy(self.config.filters)   # snapshot: toggling icons mid-run must not change this run
 
             def on_progress_drafts(idx, total, pct, eta, gc_code):
                 self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"Sending draft {gc_code}"))
@@ -2833,12 +2384,15 @@ class UltimateApp:
                     res = logger.run_send_concepts(
                         on_progress=on_progress_drafts,
                         on_log=self.log,
-                        send_answers=self.var_send_answers.get(),
-                        answer_templates=self.config.answer_templates,
-                        selected_template_name=self.combo_answer_templates.get() if hasattr(self, "combo_answer_templates") else "Default",
                         ai_config=self.config.ai,
-                        default_answer_source=self.config.default_answer_source,
-                        on_ask_answer=self._on_worker_ask_answer
+                        filters=f_cfg,
+                        log_type_key=fields["type_key"],
+                        date_str=fields["date_str"],
+                        log_text=fields["log_text"],
+                        keep_original_type=fields["keep_type"],
+                        keep_original_date=fields["keep_date"],
+                        keep_original_text=fields["keep_text"],
+                        **answers
                     )
                     self.root.after(0, self._reset_controls)
                     self.root.after(0, lambda: self._on_operation_done("Send drafts", res))
@@ -2849,16 +2403,25 @@ class UltimateApp:
                     self.root.after(0, lambda m=err_msg: self._on_operation_error("Send drafts", m))
                 finally:
                     self.root.after(0, self._reset_controls)
-                    self.root.after(0, self._reset_approval_panel_to_idle)
+                    self.root.after(0, self.answer_window.reset)
 
             threading.Thread(target=worker_drafts, daemon=True).start()
             return
 
         raw_text = self.txt_gc_codes.get("1.0", "end").strip()
-        codes = extract_gc_codes_from_string(raw_text)
+        codes, code_dates = parse_dated_codes(raw_text)   # code_dates: per-code log date from [DD-MM-YYYY] headers
         if not codes:
             messagebox.showwarning("Log caches", "No valid GC codes found. Please paste GC codes or import a GPX.", parent=self.root)
             return
+        if mode not in ("CREATE", "EDIT"):
+            code_dates = {}
+        elif code_dates:
+            future = sorted({d for d in code_dates.values() if d > datetime.now().strftime("%Y-%m-%d")})
+            if future:
+                messagebox.showwarning("Log caches", "The code list contains a date in the future: "
+                                       + ", ".join(datetime.strptime(d, "%Y-%m-%d").strftime("%d-%m-%Y") for d in future)
+                                       + ".\nA log cannot be dated in the future.", parent=self.root)
+                return
 
         # 1. DELETE Mode
         if mode == "DELETE":
@@ -2878,10 +2441,13 @@ class UltimateApp:
             def on_progress_del(idx, total, pct, eta, gc_code):
                 self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"Deleting {gc_code}"))
 
+            f_cfg = copy.deepcopy(self.config.filters)   # snapshot: toggling icons mid-run must not change this run
+
             def worker_delete():
                 try:
                     res = logger.run_delete_log(
                         codes,
+                        filters=f_cfg,
                         on_progress=on_progress_del,
                         on_log=self.log
                     )
@@ -2900,18 +2466,11 @@ class UltimateApp:
 
         # 2. EDIT Mode
         if mode == "EDIT":
-            display_name = self.combo_log_type.get()
-            keep_type = (display_name == "[Ponechat původní]")
-            type_key = None
-            if not keep_type:
-                for k, v in LOG_TYPE_NAMES.items():
-                    if v == display_name:
-                        type_key = k
-                        break
-
-            date_str = self._parse_to_iso_date(self.entry_date.get())
-            log_text = self.txt_log_message.get("1.0", "end").strip()
-            keep_text = (log_text == "[Ponechat původní]" or not log_text)
+            fields = self._read_edit_fields()
+            if fields is None:
+                return
+            type_key, date_str, log_text = fields["type_key"], fields["date_str"], fields["log_text"]
+            keep_type, keep_text, keep_date = fields["keep_type"], fields["keep_text"], fields["keep_date"]
 
             self.is_running = True
             self.btn_log_start.configure(state="disabled")
@@ -2922,6 +2481,9 @@ class UltimateApp:
             def on_progress_edit(idx, total, pct, eta, gc_code):
                 self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"Editing {gc_code}"))
 
+            f_cfg = copy.deepcopy(self.config.filters)   # snapshot: toggling icons mid-run must not change this run
+            answers = self._answer_kwargs()
+
             def worker_edit():
                 try:
                     res = logger.run_edit_log(
@@ -2931,7 +2493,11 @@ class UltimateApp:
                         log_text=log_text,
                         keep_original_text=keep_text,
                         keep_original_type=keep_type,
+                        keep_original_date=keep_date,
+                        filters=f_cfg,
+                        code_dates=code_dates,
                         on_progress=on_progress_edit,
+                        **answers,
                         on_log=self.log
                     )
                     self.root.after(0, self._reset_controls)
@@ -2943,6 +2509,7 @@ class UltimateApp:
                     self.root.after(0, lambda m=err_msg: self._on_operation_error("Bulk edit logs", m))
                 finally:
                     self.root.after(0, self._reset_controls)
+                    self.root.after(0, self.answer_window.reset)
 
             threading.Thread(target=worker_edit, daemon=True).start()
             return
@@ -2967,7 +2534,7 @@ class UltimateApp:
 
         self.is_running = True
         self.btn_log_start.configure(state="disabled")
-        self.btn_log_pause.configure(state="normal", text="⏸ Pause")
+        self.btn_log_pause.configure(state="normal", text="Pause")
         self.btn_log_stop.configure(state="normal")
         self.progress_bar.set(0)
 
@@ -2976,21 +2543,20 @@ class UltimateApp:
         def on_progress(idx, total, pct, eta, gc_code):
             self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"Logging {gc_code}"))
 
+        answers = self._answer_kwargs()
+
         def worker():
             try:
-                f_cfg = self.config.filters
+                f_cfg = copy.deepcopy(self.config.filters)  # snapshot: toggling icons mid-run must not change this run
                 res = logger.run_log(
                     codes,
                     log_type_key=type_key,
                     date_str=date_str,
                     log_text=log_text,
                     skip_already_found=True,
-                    omit_virtual=f_cfg.omit_virtual,
-                    omit_earth=f_cfg.omit_earth,
-                    omit_events=f_cfg.omit_events,
-                    omit_webcam=f_cfg.omit_webcam,
-                    omit_traditional=f_cfg.omit_traditional,
-                    omit_other=f_cfg.omit_other,
+                    filters=f_cfg,
+                    code_dates=code_dates,
+                    **answers,
                     checkpoint_manager=self.checkpoint_mgr,
                     resume=resume,
                     on_progress=on_progress,
@@ -3013,101 +2579,246 @@ class UltimateApp:
     # Handlers: Copy User & Ignore
     # --------------------------------------------------------------------------
 
-    def _start_copy_user_fetch(self):
-        target_user = self.entry_copy_user.get().strip()
-        target_pwd = self.entry_copy_pwd.get().strip() if self.var_password_mode.get() else None
+    def _open_user_finds_dialog(self, copy_mode: bool):
+        """
+        Pop-up that loads the caches a user logged within a date range into the GC codes box.
+        copy_mode False = "My finds" (the active account, public search); True = "Copy user" (another user, optional
+        password mode).
+        """
+        title = "Copy user" if copy_mode else "My finds"
+        dialog = ctk.CTkToplevel(self.root)
+        dialog.title(title)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.configure(fg_color=theme.CARD_BG)
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
 
-        if not target_user:
-            messagebox.showwarning("Copy user", "Enter a target username.", parent=self.root)
-            return
+        pad = ctk.CTkFrame(dialog, fg_color="transparent")
+        pad.pack(fill="both", expand=True, padx=22, pady=16)
+        section_header(pad, "Log the same caches as another user" if copy_mode else "Load my finds from a date range",
+                       "copy_user" if copy_mode else "my_finds", padx=0, pady=(0, 10))
 
-        if self.var_password_mode.get() and not target_pwd:
-            messagebox.showwarning("Copy user", "Password mode is enabled, but no password was entered.\nPlease enter a password or uncheck Password mode.", parent=self.root)
-            return
+        grid = ctk.CTkFrame(pad, fg_color="transparent")
+        grid.pack(anchor="w", fill="x")
+        row = 0
+        active_user = self.acc_combo.get().strip() if hasattr(self, "acc_combo") else ""
 
-        end_date_raw = self.entry_copy_date.get()
-        if self.var_date_range.get():
-            start_date_raw = self.entry_copy_start_date.get()
-            target_date = self._parse_to_iso_date(start_date_raw)
-            end_date = self._parse_to_iso_date(end_date_raw)
+        entry_user = entry_pwd = var_pwd_mode = None
+        if copy_mode:
+            ctk.CTkLabel(grid, text="Select account:").grid(row=row, column=0, padx=(0, 10), pady=6, sticky="w")
+            others = ["[Custom user...]"] + [a.username for a in self.config.accounts if a.username != active_user]
+            combo_account = ctk.CTkComboBox(grid, values=others, width=220)
+            combo_account.set("[Custom user...]")
+            combo_account.grid(row=row, column=1, columnspan=2, pady=6, sticky="w")
+            row += 1
+
+            var_pwd_mode = ctk.BooleanVar(value=False)
+            chk = ctk.CTkCheckBox(grid, text="Password mode", variable=var_pwd_mode)
+            chk.grid(row=row, column=1, columnspan=2, pady=(2, 0), sticky="w")
+            row += 1
+            ctk.CTkLabel(
+                grid, text="Needed for non-public accounts, or to copy premium caches as a non-premium member.",
+                font=ctk.CTkFont(size=11), text_color=theme.TEXT_MUTED
+            ).grid(row=row, column=1, columnspan=2, pady=(0, 6), sticky="w")
+            row += 1
+
+            ctk.CTkLabel(grid, text="Target username:").grid(row=row, column=0, padx=(0, 10), pady=6, sticky="w")
+            entry_user = ctk.CTkEntry(grid, width=220, placeholder_text="Username to copy from")
+            entry_user.grid(row=row, column=1, columnspan=2, pady=6, sticky="w")
+            row += 1
+
+            lbl_pwd = ctk.CTkLabel(grid, text="Target password:")
+            entry_pwd = ctk.CTkEntry(grid, width=220, show="*", placeholder_text="(Account password)")
+            pwd_row = row
+            row += 1
+
+            def on_pwd_mode():
+                if var_pwd_mode.get():
+                    lbl_pwd.grid(row=pwd_row, column=0, padx=(0, 10), pady=6, sticky="w")
+                    entry_pwd.grid(row=pwd_row, column=1, columnspan=2, pady=6, sticky="w")
+                    acc = self.config_mgr.get_account_by_username(combo_account.get())
+                    if acc and acc.password:
+                        entry_pwd.delete(0, "end")
+                        entry_pwd.insert(0, acc.password)
+                else:
+                    lbl_pwd.grid_remove()
+                    entry_pwd.grid_remove()
+                    entry_pwd.delete(0, "end")
+
+            def on_account(choice: str):
+                acc = self.config_mgr.get_account_by_username(choice)
+                entry_user.delete(0, "end")
+                entry_pwd.delete(0, "end")
+                if acc:
+                    entry_user.insert(0, acc.username)
+                    if var_pwd_mode.get():
+                        entry_pwd.insert(0, acc.password or "")
+
+            chk.configure(command=on_pwd_mode)
+            combo_account.configure(command=on_account)
         else:
-            target_date = self._parse_to_iso_date(end_date_raw)
-            end_date = None
+            ctk.CTkLabel(grid, text="Account:").grid(row=row, column=0, padx=(0, 10), pady=6, sticky="w")
+            ctk.CTkLabel(grid, text=active_user or "(not logged in)", font=ctk.CTkFont(weight="bold")).grid(
+                row=row, column=1, columnspan=2, pady=6, sticky="w")
+            row += 1
 
+        # One day by default; "Enter date range" adds the end date next to the start date
+        dates = ctk.CTkFrame(pad, fg_color="transparent")
+        dates.pack(anchor="w", pady=(8, 0))
+        today = datetime.now().strftime("%d-%m-%Y")
+        var_range = ctk.BooleanVar(value=False)
+
+        def date_field(label_text: str):
+            box = ctk.CTkFrame(dates, fg_color="transparent")
+            label = ctk.CTkLabel(box, text=label_text, font=ctk.CTkFont(weight="bold"))
+            label.pack(anchor="w")
+            line = ctk.CTkFrame(box, fg_color="transparent")
+            line.pack(anchor="w", pady=(2, 0))
+            entry = ctk.CTkEntry(line, width=104, placeholder_text="DD-MM-YYYY")
+            entry.insert(0, today)
+            entry.pack(side="left")
+            return box, label, line, entry
+
+        start_box, lbl_start, start_line, entry_start = date_field("Date")
+        end_box, _lbl_end, end_line, entry_end = date_field("End date")
+
+        def as_date(entry):
+            iso = self._parse_to_iso_date(entry.get())
+            try:
+                return datetime.strptime(iso, "%Y-%m-%d").date()
+            except ValueError:
+                return None
+
+        arrows = {}          # (entry, delta) -> button
+
+        def refresh_arrows(_event=None):
+            """Grey out the arrows that could not change the date any more (future dates, end before start)."""
+            today_d = datetime.now().date()
+            d_start, d_end = as_date(entry_start), as_date(entry_end)
+            ranged = var_range.get()
+            can = {
+                (entry_start, -1): True,
+                (entry_start, 1): d_start is None or (d_start < today_d and not (ranged and d_end and d_start >= d_end)),
+                (entry_end, -1): d_end is None or d_start is None or d_end > d_start,
+                (entry_end, 1): d_end is None or d_end < today_d,
+            }
+            for key, btn_ in arrows.items():
+                on = can[key]
+                btn_.configure(state="normal" if on else "disabled",
+                               fg_color=arrow_color if on else theme.CARD_BORDER)
+
+        def step(entry, delta: int):
+            """Move a date by `delta` days; in range mode the end date can never be earlier than the start date."""
+            before = entry.get()
+            self._step_date(entry, delta)
+            if var_range.get():
+                d_start, d_end = as_date(entry_start), as_date(entry_end)
+                if d_start and d_end and d_end < d_start:
+                    entry.delete(0, "end")
+                    entry.insert(0, before)
+            refresh_arrows()
+
+        arrow_color = None
+        for line, entry in ((start_line, entry_start), (end_line, entry_end)):
+            for delta, symbol, padx in ((-1, "▼", (4, 2)), (1, "▲", 2)):
+                b = ctk.CTkButton(line, text=symbol, width=26, text_color_disabled="#6b7280",
+                                  command=lambda e=entry, d=delta: step(e, d))
+                b.pack(side="left", padx=padx)
+                arrows[(entry, delta)] = b
+                arrow_color = arrow_color or b.cget("fg_color")
+            entry.bind("<KeyRelease>", refresh_arrows)
+
+        def set_today():
+            for e in (entry_start, entry_end):
+                self._set_date_today(e)
+            refresh_arrows()
+
+        btn_today = ctk.CTkButton(dates, text="Today", width=56, fg_color=theme.CARD_BORDER, command=set_today)
+        start_box.pack(side="left", padx=(0, 18))
+        btn_today.pack(side="left", pady=(20, 0))
+
+        def on_range():
+            if var_range.get():
+                lbl_start.configure(text="Start date")
+                end_box.pack(side="left", padx=(0, 18), before=btn_today)
+                d_end = as_date(entry_end) or datetime.now().date()
+                entry_start.delete(0, "end")
+                entry_start.insert(0, (d_end - timedelta(days=1)).strftime("%d-%m-%Y"))
+            else:
+                lbl_start.configure(text="Date")
+                end_box.pack_forget()
+            refresh_arrows()
+
+        ctk.CTkCheckBox(pad, text="Enter date range", variable=var_range, command=on_range).pack(anchor="w", pady=(10, 0))
+        var_dates = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(pad, text="Extract codes with dates", variable=var_dates).pack(anchor="w", pady=(8, 0))
+        refresh_arrows()
+
+        def parse(entry) -> Optional[str]:
+            iso = self._parse_to_iso_date(entry.get())
+            try:
+                datetime.strptime(iso, "%Y-%m-%d")
+                return iso
+            except ValueError:
+                return None
+
+        def fetch():
+            if copy_mode:
+                user = entry_user.get().strip()
+                pwd = entry_pwd.get().strip() if var_pwd_mode.get() else None
+                if not user:
+                    messagebox.showwarning(title, "Enter a target username.", parent=dialog)
+                    return
+                if var_pwd_mode.get() and not pwd:
+                    messagebox.showwarning(title, "Password mode is enabled, but no password was entered.\nPlease enter a password or uncheck Password mode.", parent=dialog)
+                    return
+            else:
+                user, pwd = active_user, None
+                if not user:
+                    messagebox.showwarning(title, "Select or log in to an account first.", parent=dialog)
+                    return
+            start_iso = parse(entry_start)
+            end_iso = parse(entry_end) if var_range.get() else start_iso
+            if not start_iso or not end_iso:
+                messagebox.showwarning(title, "Enter the dates as DD-MM-YYYY.", parent=dialog)
+                return
+            if end_iso < start_iso:
+                messagebox.showwarning(title, "The end date cannot be earlier than the start date.", parent=dialog)
+                return
+            dialog.destroy()
+            self._start_user_finds_fetch(user, pwd, start_iso, end_iso, var_dates.get())
+
+        buttons = ctk.CTkFrame(pad, fg_color="transparent")
+        buttons.pack(fill="x", pady=(16, 0))
+        ctk.CTkButton(buttons, text="Fetch & load" if not copy_mode else "Fetch & prepare logs",
+                      fg_color=theme.ACCENT_BLUE, command=fetch).pack(side="left")
+        ctk.CTkButton(buttons, text="Cancel", width=80, fg_color=theme.CARD_BORDER, command=dialog.destroy).pack(side="left", padx=8)
+
+        dialog.update_idletasks()
+        try:
+            x = self.root.winfo_x() + (self.root.winfo_width() - dialog.winfo_reqwidth()) // 2
+            y = self.root.winfo_y() + (self.root.winfo_height() - dialog.winfo_reqheight()) // 3
+            dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
+        except Exception:
+            pass
+        dialog.after(150, lambda: dialog.winfo_exists() and (dialog.lift(), (entry_user or entry_start).focus_set()))
+
+    def _start_user_finds_fetch(self, user: str, password: Optional[str], start_iso: str, end_iso: str, with_dates: bool = False):
+        """Background fetch of the caches `user` logged between start_iso and end_iso (inclusive) into the codes box."""
         def worker():
             copier = UserLogCopier(self.client, self.safety)
-            f_cfg = self.config.filters
+            f_cfg = copy.deepcopy(self.config.filters)  # snapshot: toggling icons mid-run must not change this run
             codes = copier.fetch_user_logged_caches(
-                target_user,
-                target_pwd,
-                target_date,
-                on_log=self.log,
-                end_date_str=end_date,
-                omit_virtual=f_cfg.omit_virtual,
-                omit_earth=f_cfg.omit_earth,
-                omit_events=f_cfg.omit_events,
-                omit_webcam=f_cfg.omit_webcam,
-                omit_traditional=f_cfg.omit_traditional,
-                omit_other=f_cfg.omit_other
+                user, password, start_iso, on_log=self.log, end_date_str=end_iso, filters=f_cfg
             )
             if codes:
-                self.root.after(0, lambda: self._insert_copied_codes(codes))
+                text = self._dated_codes_text(codes, copier.found_dates) if with_dates else None
+                self.root.after(0, lambda: self._insert_copied_codes(codes, text))
             else:
-                range_txt = f"{target_date} to {end_date}" if end_date and target_date != end_date else target_date
-                self.log(f"No caches found for '{target_user}' on {range_txt}.", "warning")
+                range_txt = start_iso if start_iso == end_iso else f"{start_iso} to {end_iso}"
+                self.log(f"No caches found for '{user}' on {range_txt}.", "warning")
 
         threading.Thread(target=worker, daemon=True).start()
-
-    def _toggle_date_range(self):
-        if self.var_date_range.get():
-            self.lbl_copy_main_date.configure(text="End date (DD-MM-YYYY):")
-            self.lbl_copy_start_date.grid(row=4, column=0, padx=6, pady=6, sticky="w")
-            self.start_date_box.grid(row=4, column=1, padx=6, pady=6, sticky="w")
-
-            current_val = self.entry_copy_date.get().strip()
-            older_d = None
-            for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y"):
-                try:
-                    older_d = datetime.strptime(current_val, fmt).date() - timedelta(days=1)
-                    break
-                except ValueError:
-                    pass
-            if not older_d:
-                older_d = datetime.now().date() - timedelta(days=1)
-
-            self.entry_copy_start_date.delete(0, "end")
-            self.entry_copy_start_date.insert(0, older_d.strftime("%d-%m-%Y"))
-        else:
-            self.lbl_copy_main_date.configure(text="Date (DD-MM-YYYY):")
-            self.lbl_copy_start_date.grid_remove()
-            self.start_date_box.grid_remove()
-
-    def _toggle_password_mode(self):
-        if self.var_password_mode.get():
-            self.lbl_copy_pwd.grid(row=3, column=0, padx=6, pady=6, sticky="w")
-            self.entry_copy_pwd.grid(row=3, column=1, padx=6, pady=6, sticky="w")
-            chosen = self.combo_copy_account.get()
-            acc = self.config_mgr.get_account_by_username(chosen)
-            if acc and acc.password:
-                self.entry_copy_pwd.delete(0, "end")
-                self.entry_copy_pwd.insert(0, acc.password)
-        else:
-            self.lbl_copy_pwd.grid_remove()
-            self.entry_copy_pwd.grid_remove()
-            self.entry_copy_pwd.delete(0, "end")
-
-    def _on_copy_account_selected(self, choice: str):
-        """Automatically fill credentials when an account is selected from the dropdown."""
-        acc = self.config_mgr.get_account_by_username(choice)
-        if acc:
-            self.entry_copy_user.delete(0, "end")
-            self.entry_copy_user.insert(0, acc.username)
-            if self.var_password_mode.get():
-                self.entry_copy_pwd.delete(0, "end")
-                self.entry_copy_pwd.insert(0, acc.password or "")
-        elif choice == "[Custom user...]":
-            self.entry_copy_user.delete(0, "end")
-            self.entry_copy_pwd.delete(0, "end")
 
     def _browse_ignore_file(self):
         initial_dir = getattr(self.config, "last_browse_dir", "") or getattr(self.config, "folder_path", "") or os.path.expanduser("~")
@@ -3144,11 +2855,12 @@ class UltimateApp:
             else:
                 messagebox.showinfo("Import", "No GC codes found in selected file(s).", parent=self.root)
 
-    def _insert_copied_codes(self, codes: List[str]):
-        self.tabview.set("📝 Bulk log caches")
+    def _insert_copied_codes(self, codes: List[str], text: Optional[str] = None):
+        """Put fetched codes into the GC codes box (`text` = the ready made list with [DD-MM-YYYY] headers)."""
+        self.tabview.set(self.TAB_LOGGER)
         self.txt_gc_codes.delete("1.0", "end")
-        self.txt_gc_codes.insert("1.0", " ".join(codes))
-        messagebox.showinfo("Caches loaded", f"Loaded {len(codes)} caches into Bulk Logging tab!", parent=self.root)
+        self.txt_gc_codes.insert("1.0", text if text is not None else " ".join(codes))
+        messagebox.showinfo("Caches loaded", f"Loaded {len(codes)} caches into the GC codes box.", parent=self.root)
 
     def _start_bulk_ignore(self):
         if self.is_running:
@@ -3273,16 +2985,16 @@ class UltimateApp:
     def _handle_update_check_result(self, info: Optional[ReleaseInfo], err: Optional[str], silent: bool):
         self._is_checking_updates = False
         if hasattr(self, "btn_check_updates"):
-            self.btn_check_updates.configure(state="normal", text="🔍 Check for updates now")
+            self.btn_check_updates.configure(state="normal", text="Check for updates now")
 
         if err:
             if not silent and hasattr(self, "lbl_update_status"):
-                self.lbl_update_status.configure(text=f"⚠️ {err}", text_color=theme.ACCENT_RED)
+                self.lbl_update_status.configure(text=f"{err}", text_color=theme.ACCENT_RED)
             return
 
         if not info:
             if not silent and hasattr(self, "lbl_update_status"):
-                self.lbl_update_status.configure(text="⚠️ No release info found on GitHub.", text_color=theme.ACCENT_RED)
+                self.lbl_update_status.configure(text="No release info found on GitHub.", text_color=theme.ACCENT_RED)
             return
 
         self._latest_release = info
@@ -3290,12 +3002,12 @@ class UltimateApp:
         if info.is_newer:
             if hasattr(self, "lbl_update_status"):
                 self.lbl_update_status.configure(
-                    text=f"✨ Update available: v{info.version} (released {info.published_at})",
+                    text=f"Update available: v{info.version} (released {info.published_at})",
                     text_color="#38bdf8"
                 )
 
             if hasattr(self, "frame_update_available"):
-                self.lbl_update_title.configure(text=f"✨ New version available: v{info.version} ({info.title})")
+                self.lbl_update_title.configure(text=f"New version available: v{info.version} ({info.title})")
                 details_text = f"Released on: {info.published_at}\n\n"
                 if info.body:
                     preview_lines = info.body.strip().split("\n")[:4]
@@ -3305,16 +3017,16 @@ class UltimateApp:
                 self.lbl_update_details.configure(text=details_text)
 
                 self.btn_install_update.pack(side="left", padx=(0, 8))
-                self.btn_install_update.configure(state="normal", text="⬇️ Download and install update")
+                self.btn_install_update.configure(state="normal", text="Download and install update")
                 self.btn_restart_app.pack_forget()
                 self.frame_update_progress.pack_forget()
                 self.frame_update_available.pack(fill="x", padx=4, pady=(8, 4))
 
-            self.log(f"✨ A newer version of GC Autologger (v{info.version}) is available. Check '⚙️ Config & accounts' to update.", "info")
+            self.log(f"A newer version of GC Autologger (v{info.version}) is available. Check 'Config & accounts' to update.", "info")
         else:
             if hasattr(self, "lbl_update_status"):
                 self.lbl_update_status.configure(
-                    text=f"✓ Application is up to date (v{APP_VERSION}).",
+                    text=f"Application is up to date (v{APP_VERSION}).",
                     text_color=theme.ACCENT_GREEN
                 )
             if hasattr(self, "frame_update_available"):
@@ -3356,7 +3068,7 @@ class UltimateApp:
         self._is_installing_update = False
         if success:
             if hasattr(self, "lbl_update_progress"):
-                self.lbl_update_progress.configure(text=f"✅ {msg}", text_color="#4ade80")
+                self.lbl_update_progress.configure(text=f"{msg}", text_color="#4ade80")
             if hasattr(self, "progress_bar_update"):
                 self.progress_bar_update.set(1.0)
             if hasattr(self, "btn_install_update"):
@@ -3366,9 +3078,9 @@ class UltimateApp:
             self.log(f"{msg}", "success")
         else:
             if hasattr(self, "lbl_update_progress"):
-                self.lbl_update_progress.configure(text=f"❌ {msg}", text_color=theme.ACCENT_RED)
+                self.lbl_update_progress.configure(text=f"{msg}", text_color=theme.ACCENT_RED)
             if hasattr(self, "btn_install_update"):
-                self.btn_install_update.configure(state="normal", text="⬇️ Retry update")
+                self.btn_install_update.configure(state="normal", text="Retry update")
             self.log(f"{msg}", "error")
 
     def _on_restart_app_clicked(self):
@@ -3390,7 +3102,6 @@ class UltimateApp:
         self.new_acc_pwd.delete(0, "end")
         self._refresh_accounts_view()
         self._refresh_header_combo()
-        self._refresh_copy_account_combo()
         self.log(f"Account '{u}' added to config.", "success")
 
     def _on_delete_account(self, acc_id: str):
@@ -3401,7 +3112,6 @@ class UltimateApp:
             self.config_mgr.remove_account(acc_id)
             self._refresh_accounts_view()
             self._refresh_header_combo()
-            self._refresh_copy_account_combo()
 
     def _on_set_default_account(self, acc_id: str):
         for a in self.config.accounts:
@@ -3409,7 +3119,6 @@ class UltimateApp:
         self.config_mgr.save()
         self._refresh_accounts_view()
         self._refresh_header_combo()
-        self._refresh_copy_account_combo()
 
     def _refresh_header_combo(self):
         accs_with_pwd = [a for a in self.config.accounts if a.password]
@@ -3427,28 +3136,12 @@ class UltimateApp:
                 self.acc_combo.set(def_acc.username)
             elif names:
                 self.acc_combo.set(names[0])
-        self._refresh_copy_account_combo()
-
-    def _refresh_copy_account_combo(self):
-        active_user = self.acc_combo.get().strip() if hasattr(self, "acc_combo") else ""
-        other_accounts = [
-            "[Custom user...]"
-        ] + [
-            a.username for a in self.config.accounts
-            if a.username != active_user
-        ]
-        current_val = self.combo_copy_account.get()
-        self.combo_copy_account.configure(values=other_accounts)
-        if current_val in other_accounts and current_val != "[Custom user...]":
-            self.combo_copy_account.set(current_val)
-        else:
-            self.combo_copy_account.set("[Custom user...]")
 
     def _refresh_templates_view(self):
         for widget in self.tmpl_display_frame.winfo_children():
             widget.destroy()
 
-        self._tmpl_rows = []
+        self._tmpl_drag.reset()
 
         if not self.config.log_templates:
             ctk.CTkLabel(self.tmpl_display_frame, text="No templates configured. Add one below.", text_color=theme.TEXT_MUTED).pack(anchor="w", pady=4)
@@ -3458,7 +3151,6 @@ class UltimateApp:
         for idx, tmpl in enumerate(self.config.log_templates):
             row = ctk.CTkFrame(self.tmpl_display_frame, fg_color=theme.CARD_BG, corner_radius=6, border_width=1, border_color=theme.CARD_BORDER)
             row.pack(fill="x", pady=2)
-            self._tmpl_rows.append((row, idx))
 
             # Drag handle
             drag_handle = ctk.CTkLabel(row, text=" ☰ ", font=ctk.CTkFont(size=14, weight="bold"), text_color=theme.TEXT_MUTED, cursor="fleur")
@@ -3468,16 +3160,10 @@ class UltimateApp:
             if len(display_snip) > 55:
                 display_snip = display_snip[:52] + "..."
 
-            lbl = ctk.CTkLabel(row, text=f"#{idx + 1}: {display_snip}", font=ctk.CTkFont(weight="bold"))
+            lbl = ctk.CTkLabel(row, text=display_snip, font=ctk.CTkFont(weight="bold"))
             lbl.pack(side="left", padx=6, pady=6)
 
-            # Bind drag & drop
-            drag_handle.bind("<Button-1>", lambda e, i=idx: self._on_tmpl_drag_start(e, i))
-            drag_handle.bind("<B1-Motion>", self._on_tmpl_drag_motion)
-            drag_handle.bind("<ButtonRelease-1>", self._on_tmpl_drag_release)
-            lbl.bind("<Button-1>", lambda e, i=idx: self._on_tmpl_drag_start(e, i))
-            lbl.bind("<B1-Motion>", self._on_tmpl_drag_motion)
-            lbl.bind("<ButtonRelease-1>", self._on_tmpl_drag_release)
+            self._tmpl_drag.add_row(row, idx, drag_handle, lbl)
 
             del_btn = ctk.CTkButton(
                 row,
@@ -3501,71 +3187,19 @@ class UltimateApp:
             )
             edit_btn.pack(side="right", padx=4)
 
-    def _on_tmpl_drag_start(self, event, idx: int):
-        self._drag_tmpl_idx = idx
-        if 0 <= idx < len(self._tmpl_rows):
-            row_frame, _ = self._tmpl_rows[idx]
-            row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-
-    def _on_tmpl_drag_motion(self, event):
-        if self._drag_tmpl_idx is None:
-            return
-        target_idx = self._find_tmpl_drop_target(event.y_root)
-        for row_frame, i in self._tmpl_rows:
-            if i == self._drag_tmpl_idx:
-                row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-            elif i == target_idx:
-                row_frame.configure(border_color=theme.ACCENT_GREEN, border_width=2)
-            else:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-
-    def _find_tmpl_drop_target(self, y_root: int) -> Optional[int]:
-        for row_frame, idx in self._tmpl_rows:
-            try:
-                ry = row_frame.winfo_rooty()
-                rh = row_frame.winfo_height()
-                if ry <= y_root <= ry + rh:
-                    return idx
-            except Exception:
-                pass
-        return None
-
-    def _on_tmpl_drag_release(self, event):
-        if self._drag_tmpl_idx is None:
-            return
-        src_idx = self._drag_tmpl_idx
-        self._drag_tmpl_idx = None
-        target_idx = self._find_tmpl_drop_target(event.y_root)
-
-        for row_frame, _ in self._tmpl_rows:
-            try:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-            except Exception:
-                pass
-
-        if target_idx is not None and target_idx != src_idx and 0 <= target_idx < len(self.config.log_templates):
-            tmpl = self.config.log_templates.pop(src_idx)
-            self.config.log_templates.insert(target_idx, tmpl)
-            self.config_mgr.save()
-            self._refresh_templates_view()
-            self._update_combo_template_values()
-            self.log(f"Moved template to position #{target_idx + 1}.", "info")
-
-    def _on_move_template(self, idx: int, delta: int):
-        new_idx = idx + delta
-        if 0 <= new_idx < len(self.config.log_templates):
-            tmpl = self.config.log_templates.pop(idx)
-            self.config.log_templates.insert(new_idx, tmpl)
-            self.config_mgr.save()
-            self._refresh_templates_view()
-            self._update_combo_template_values()
-            self.log(f"Moved template to position #{new_idx + 1}.", "info")
+    def _move_template(self, src_idx: int, target_idx: int):
+        tmpl = self.config.log_templates.pop(src_idx)
+        self.config.log_templates.insert(target_idx, tmpl)
+        self.config_mgr.save()
+        self._refresh_templates_view()
+        self._update_combo_template_values()
+        self.log("Moved template.", "info")
 
     def _update_combo_template_values(self):
         if hasattr(self, "combo_template"):
             mode = self.logger_mode_var.get() if hasattr(self, "logger_mode_var") else "CREATE"
-            if mode == "EDIT":
-                self.combo_template.configure(values=["[Ponechat původní]"] + self.config.log_templates)
+            if mode in ("EDIT", "DRAFTS"):
+                self.combo_template.configure(values=[self.KEEP_ORIGINAL] + self.config.log_templates)
             else:
                 self.combo_template.configure(values=self.config.log_templates)
 
@@ -3576,7 +3210,7 @@ class UltimateApp:
         current_val = self.config.log_templates[index]
 
         dialog = ctk.CTkToplevel(self.root)
-        dialog.title(f"Edit template #{index + 1}")
+        dialog.title("Edit template")
         dialog.geometry("450x300")
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -3584,7 +3218,7 @@ class UltimateApp:
 
         self._center_toplevel(dialog, 450, 300)
 
-        ctk.CTkLabel(dialog, text=f"Edit template #{index + 1}", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(14, 8))
+        ctk.CTkLabel(dialog, text="Edit template", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(14, 8))
 
         txt_tmpl = ctk.CTkTextbox(dialog, height=150, wrap="word")
         txt_tmpl.pack(fill="both", expand=True, padx=20, pady=4)
@@ -3602,7 +3236,7 @@ class UltimateApp:
             self.config_mgr.save()
             self._refresh_templates_view()
             self._update_combo_template_values()
-            self.log(f"Updated template #{index + 1}.", "success")
+            self.log("Updated template.", "success")
             dialog.destroy()
 
         ctk.CTkButton(btn_box, text="Save", width=100, fg_color=theme.ACCENT_GREEN, hover_color=theme.ACCENT_GREEN_HOVER, command=save).pack(side="left", padx=6)
@@ -3621,20 +3255,20 @@ class UltimateApp:
         self.new_tmpl_entry.delete(0, "end")
         self._refresh_templates_view()
         self._update_combo_template_values()
-        self.log(f"Added log template #{len(self.config.log_templates)}.", "success")
+        self.log("Added log template.", "success")
 
     def _on_delete_template(self, index: int):
         if 0 <= index < len(self.config.log_templates):
             tmpl_text = self.config.log_templates[index]
             display_snip = (tmpl_text[:40] + "...") if len(tmpl_text) > 40 else tmpl_text
-            if messagebox.askyesno("Delete template", f"Remove template #{index + 1}?\n\"{display_snip}\"", parent=self.root):
+            if messagebox.askyesno("Delete template", f"Remove this template?\n\"{display_snip}\"", parent=self.root):
                 self.config.log_templates.pop(index)
                 if not self.config.log_templates:
                     self.config.log_templates = ["TFTC."]
                 self.config_mgr.save()
                 self._refresh_templates_view()
                 self._update_combo_template_values()
-                self.log(f"Removed template #{index + 1}.", "info")
+                self.log("Removed template.", "info")
 
     # --------------------------------------------------------------------------
     # Answer Templates Management
@@ -3646,7 +3280,7 @@ class UltimateApp:
         for widget in self.ans_tmpl_display_frame.winfo_children():
             widget.destroy()
 
-        self._ans_tmpl_rows = []
+        self._ans_tmpl_drag.reset()
 
         if not self.config.answer_templates:
             ctk.CTkLabel(self.ans_tmpl_display_frame, text="No answer templates configured. Add one below.", text_color=theme.TEXT_MUTED).pack(anchor="w", pady=4)
@@ -3655,7 +3289,6 @@ class UltimateApp:
         for idx, tmpl in enumerate(self.config.answer_templates):
             row = ctk.CTkFrame(self.ans_tmpl_display_frame, fg_color=theme.CARD_BG, corner_radius=6, border_width=1, border_color=theme.CARD_BORDER)
             row.pack(fill="x", pady=2)
-            self._ans_tmpl_rows.append((row, idx))
 
             # Drag handle
             drag_handle = ctk.CTkLabel(row, text=" ☰ ", font=ctk.CTkFont(size=14, weight="bold"), text_color=theme.TEXT_MUTED, cursor="fleur")
@@ -3665,21 +3298,17 @@ class UltimateApp:
             if len(display_snip) > 42:
                 display_snip = display_snip[:39] + "..."
 
-            lbl_name = ctk.CTkLabel(row, text=f"#{idx + 1}: {tmpl.name}", font=ctk.CTkFont(weight="bold"))
+            lbl_name = ctk.CTkLabel(row, text=tmpl.name, font=ctk.CTkFont(weight="bold"))
             lbl_name.pack(side="left", padx=(4, 4), pady=6)
 
-            if getattr(tmpl, "ai_prompt", ""):
+            if self.config.ai_features and getattr(tmpl, "ai_prompt", ""):
                 lbl_badge = ctk.CTkLabel(row, text=f"[{tmpl.ai_prompt}]", font=ctk.CTkFont(size=11, weight="bold"), text_color=theme.ACCENT_BLUE)
                 lbl_badge.pack(side="left", padx=4, pady=6)
 
             lbl_preview = ctk.CTkLabel(row, text=f"({display_snip})", font=ctk.CTkFont(size=11), text_color=theme.TEXT_MUTED)
             lbl_preview.pack(side="left", padx=4, pady=6)
 
-            # Bind drag & drop
-            for w in (drag_handle, lbl_name):
-                w.bind("<Button-1>", lambda e, i=idx: self._on_ans_tmpl_drag_start(e, i))
-                w.bind("<B1-Motion>", self._on_ans_tmpl_drag_motion)
-                w.bind("<ButtonRelease-1>", self._on_ans_tmpl_drag_release)
+            self._ans_tmpl_drag.add_row(row, idx, drag_handle, lbl_name)
 
             del_btn = ctk.CTkButton(
                 row,
@@ -3703,69 +3332,21 @@ class UltimateApp:
             )
             edit_btn.pack(side="right", padx=4)
 
-    def _on_ans_tmpl_drag_start(self, event, idx: int):
-        self._drag_ans_tmpl_idx = idx
-        if 0 <= idx < len(self._ans_tmpl_rows):
-            row_frame, _ = self._ans_tmpl_rows[idx]
-            row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-
-    def _on_ans_tmpl_drag_motion(self, event):
-        if self._drag_ans_tmpl_idx is None:
-            return
-        target_idx = self._find_ans_tmpl_drop_target(event.y_root)
-        for row_frame, i in self._ans_tmpl_rows:
-            if i == self._drag_ans_tmpl_idx:
-                row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-            elif i == target_idx:
-                row_frame.configure(border_color=theme.ACCENT_GREEN, border_width=2)
-            else:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-
-    def _find_ans_tmpl_drop_target(self, y_root: int) -> Optional[int]:
-        for row_frame, idx in self._ans_tmpl_rows:
-            ry = row_frame.winfo_rooty()
-            rh = row_frame.winfo_height()
-            if ry <= y_root <= ry + rh:
-                return idx
-        return None
-
-    def _on_ans_tmpl_drag_release(self, event):
-        if self._drag_ans_tmpl_idx is None:
-            return
-        src_idx = self._drag_ans_tmpl_idx
-        self._drag_ans_tmpl_idx = None
-        target_idx = self._find_ans_tmpl_drop_target(event.y_root)
-
-        for row_frame, _ in self._ans_tmpl_rows:
-            try:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-            except Exception:
-                pass
-
-        if target_idx is not None and target_idx != src_idx and 0 <= target_idx < len(self.config.answer_templates):
-            tmpl = self.config.answer_templates.pop(src_idx)
-            self.config.answer_templates.insert(target_idx, tmpl)
-            self.config_mgr.save()
-            self._refresh_answer_templates_view()
-            self._update_combo_answer_templates_values()
-            self.log(f"Moved answer template '{tmpl.name}' to position #{target_idx + 1}.", "info")
-
-    def _update_combo_answer_templates_values(self):
-        names = [t.name for t in self.config.answer_templates] or ["Default"]
-        if hasattr(self, "combo_answer_templates"):
-            self.combo_answer_templates.configure(values=names)
-            cur = self.combo_answer_templates.get()
-            if cur not in names:
-                self.combo_answer_templates.set(names[0] if names else "Default")
+    def _move_answer_template(self, src_idx: int, target_idx: int):
+        tmpl = self.config.answer_templates.pop(src_idx)
+        self.config.answer_templates.insert(target_idx, tmpl)
+        self.config_mgr.save()
+        self._refresh_answer_templates_view()
+        self.log(f"Moved answer template '{tmpl.name}'.", "info")
 
     def _on_add_answer_template(self):
         dialog = ctk.CTkToplevel(self.root)
         dialog.title("Add Answer Template")
-        dialog.geometry("520x440")
+        dialog.geometry("520x500")
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grab_set()
-        self._center_toplevel(dialog, 520, 440)
+        self._center_toplevel(dialog, 520, 500)
 
         ctk.CTkLabel(dialog, text="Add Answer Template", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(14, 8))
 
@@ -3773,14 +3354,21 @@ class UltimateApp:
         entry_name = ctk.CTkEntry(dialog, placeholder_text="e.g. S partou")
         entry_name.pack(fill="x", padx=20, pady=(0, 6))
 
-        ctk.CTkLabel(dialog, text="Assigned AI System Prompt (optional):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
-        sp_names = ["(Default / First prompt)"] + [sp.name for sp in self.config.ai.system_prompts]
-        combo_ai_prompt = ctk.CTkComboBox(dialog, values=sp_names, width=280)
-        combo_ai_prompt.set(sp_names[0])
-        combo_ai_prompt.pack(anchor="w", padx=20, pady=(0, 6))
+        combo_ai_prompt = None
+        if self.config.ai_features:
+            ctk.CTkLabel(dialog, text="Assigned AI System Prompt (optional):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
+            sp_names = ["(Default / First prompt)"] + [sp.name for sp in self.config.ai.system_prompts]
+            combo_ai_prompt = ctk.CTkComboBox(dialog, values=sp_names, width=280)
+            combo_ai_prompt.set(sp_names[0])
+            combo_ai_prompt.pack(anchor="w", padx=20, pady=(0, 6))
+
+        ctk.CTkLabel(dialog, text="Opening of the message ({gccode}, {cachename}; empty = none):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
+        entry_intro = ctk.CTkEntry(dialog)
+        entry_intro.insert(0, DEFAULT_ANSWER_INTRO)
+        entry_intro.pack(fill="x", padx=20, pady=(0, 6))
 
         ctk.CTkLabel(dialog, text="Template Text (use [...] for answers, {username} for username):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
-        txt_tmpl = ctk.CTkTextbox(dialog, height=140, wrap="word")
+        txt_tmpl = ctk.CTkTextbox(dialog, height=120, wrap="word")
         txt_tmpl.pack(fill="both", expand=True, padx=20, pady=2)
         default_tmpl_text = "Ahoj, zasílám odpovědi na otázky z listingu:\n[...]\n\nDíky za keš!\n{username}"
         txt_tmpl.insert("1.0", default_tmpl_text)
@@ -3804,14 +3392,13 @@ class UltimateApp:
             if "[...]" not in text and "{answers}" not in text:
                 text = f"{text}\n\n[...]"
 
-            sel_sp = combo_ai_prompt.get().strip()
+            sel_sp = combo_ai_prompt.get().strip() if combo_ai_prompt is not None else ""
             assigned_sp = "" if sel_sp.startswith("(") else sel_sp
 
-            new_tmpl = AnswerTemplate(name=name, text=text, ai_prompt=assigned_sp)
+            new_tmpl = AnswerTemplate(name=name, text=text, ai_prompt=assigned_sp, intro=entry_intro.get())
             self.config.answer_templates.append(new_tmpl)
             self.config_mgr.save()
             self._refresh_answer_templates_view()
-            self._update_combo_answer_templates_values()
             self.log(f"Added answer template '{name}'.", "success")
             dialog.destroy()
 
@@ -3825,12 +3412,12 @@ class UltimateApp:
         tmpl = self.config.answer_templates[index]
 
         dialog = ctk.CTkToplevel(self.root)
-        dialog.title(f"Edit Answer Template #{index + 1}")
-        dialog.geometry("520x440")
+        dialog.title("Edit Answer Template")
+        dialog.geometry("520x500")
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grab_set()
-        self._center_toplevel(dialog, 520, 440)
+        self._center_toplevel(dialog, 520, 500)
 
         ctk.CTkLabel(dialog, text=f"Edit Template '{tmpl.name}'", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(14, 8))
 
@@ -3839,15 +3426,22 @@ class UltimateApp:
         entry_name.insert(0, tmpl.name)
         entry_name.pack(fill="x", padx=20, pady=(0, 6))
 
-        ctk.CTkLabel(dialog, text="Assigned AI System Prompt (optional):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
-        sp_names = ["(Default / First prompt)"] + [sp.name for sp in self.config.ai.system_prompts]
-        combo_ai_prompt = ctk.CTkComboBox(dialog, values=sp_names, width=280)
-        curr_p = tmpl.ai_prompt if tmpl.ai_prompt in [sp.name for sp in self.config.ai.system_prompts] else sp_names[0]
-        combo_ai_prompt.set(curr_p)
-        combo_ai_prompt.pack(anchor="w", padx=20, pady=(0, 6))
+        combo_ai_prompt = None
+        if self.config.ai_features:
+            ctk.CTkLabel(dialog, text="Assigned AI System Prompt (optional):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
+            sp_names = ["(Default / First prompt)"] + [sp.name for sp in self.config.ai.system_prompts]
+            combo_ai_prompt = ctk.CTkComboBox(dialog, values=sp_names, width=280)
+            curr_p = tmpl.ai_prompt if tmpl.ai_prompt in [sp.name for sp in self.config.ai.system_prompts] else sp_names[0]
+            combo_ai_prompt.set(curr_p)
+            combo_ai_prompt.pack(anchor="w", padx=20, pady=(0, 6))
+
+        ctk.CTkLabel(dialog, text="Opening of the message ({gccode}, {cachename}; empty = none):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
+        entry_intro = ctk.CTkEntry(dialog)
+        entry_intro.insert(0, tmpl.intro)
+        entry_intro.pack(fill="x", padx=20, pady=(0, 6))
 
         ctk.CTkLabel(dialog, text="Template Text (use [...] for answers, {username} for username):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=20, pady=(4, 2))
-        txt_tmpl = ctk.CTkTextbox(dialog, height=140, wrap="word")
+        txt_tmpl = ctk.CTkTextbox(dialog, height=120, wrap="word")
         txt_tmpl.pack(fill="both", expand=True, padx=20, pady=2)
         txt_tmpl.insert("1.0", tmpl.text)
 
@@ -3867,16 +3461,16 @@ class UltimateApp:
             if "[...]" not in text and "{answers}" not in text:
                 text = f"{text}\n\n[...]"
 
-            sel_sp = combo_ai_prompt.get().strip()
+            # with AI switched off the selector is hidden: keep the prompt that was assigned before
+            sel_sp = combo_ai_prompt.get().strip() if combo_ai_prompt is not None else tmpl.ai_prompt
             assigned_sp = "" if sel_sp.startswith("(") else sel_sp
 
             self.config.answer_templates[index].name = name
             self.config.answer_templates[index].text = text
             self.config.answer_templates[index].ai_prompt = assigned_sp
+            self.config.answer_templates[index].intro = entry_intro.get()
             self.config_mgr.save()
             self._refresh_answer_templates_view()
-            self._update_combo_answer_templates_values()
-            self._update_approval_preview()
             self.log(f"Updated answer template '{name}'.", "success")
             dialog.destroy()
 
@@ -3893,8 +3487,6 @@ class UltimateApp:
                 self.config.answer_templates.pop(index)
                 self.config_mgr.save()
                 self._refresh_answer_templates_view()
-                self._update_combo_answer_templates_values()
-                self._update_approval_preview()
                 self.log(f"Removed answer template '{tmpl.name}'.", "info")
 
     # --------------------------------------------------------------------------
@@ -3907,7 +3499,7 @@ class UltimateApp:
         for widget in self.sys_prompt_display_frame.winfo_children():
             widget.destroy()
 
-        self._sys_prompt_rows = []
+        self._sys_prompt_drag.reset()
 
         if not self.config.ai.system_prompts:
             ctk.CTkLabel(self.sys_prompt_display_frame, text="No system prompts configured. Click 'Reset to defaults'.", text_color=theme.TEXT_MUTED).pack(anchor="w", pady=4)
@@ -3916,7 +3508,6 @@ class UltimateApp:
         for idx, sp in enumerate(self.config.ai.system_prompts):
             row = ctk.CTkFrame(self.sys_prompt_display_frame, fg_color=theme.CARD_BG, corner_radius=6, border_width=1, border_color=theme.CARD_BORDER)
             row.pack(fill="x", pady=2)
-            self._sys_prompt_rows.append((row, idx))
 
             # Drag handle
             drag_handle = ctk.CTkLabel(row, text=" ☰ ", font=ctk.CTkFont(size=14, weight="bold"), text_color=theme.TEXT_MUTED, cursor="fleur")
@@ -3926,16 +3517,13 @@ class UltimateApp:
             if len(display_snip) > 55:
                 display_snip = display_snip[:52] + "..."
 
-            lbl_name = ctk.CTkLabel(row, text=f"#{idx + 1}: {sp.name}", font=ctk.CTkFont(weight="bold"))
+            lbl_name = ctk.CTkLabel(row, text=sp.name, font=ctk.CTkFont(weight="bold"))
             lbl_name.pack(side="left", padx=(4, 4), pady=6)
 
             lbl_preview = ctk.CTkLabel(row, text=f"({display_snip})", font=ctk.CTkFont(size=11), text_color=theme.TEXT_MUTED)
             lbl_preview.pack(side="left", padx=4, pady=6)
 
-            for w in (drag_handle, lbl_name):
-                w.bind("<Button-1>", lambda e, i=idx: self._on_sys_prompt_drag_start(e, i))
-                w.bind("<B1-Motion>", self._on_sys_prompt_drag_motion)
-                w.bind("<ButtonRelease-1>", self._on_sys_prompt_drag_release)
+            self._sys_prompt_drag.add_row(row, idx, drag_handle, lbl_name)
 
             del_btn = ctk.CTkButton(
                 row,
@@ -3959,51 +3547,12 @@ class UltimateApp:
             )
             edit_btn.pack(side="right", padx=4)
 
-    def _on_sys_prompt_drag_start(self, event, idx: int):
-        self._drag_sys_prompt_idx = idx
-        if 0 <= idx < len(self._sys_prompt_rows):
-            row_frame, _ = self._sys_prompt_rows[idx]
-            row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-
-    def _on_sys_prompt_drag_motion(self, event):
-        if self._drag_sys_prompt_idx is None:
-            return
-        target_idx = self._find_sys_prompt_drop_target(event.y_root)
-        for row_frame, i in self._sys_prompt_rows:
-            if i == self._drag_sys_prompt_idx:
-                row_frame.configure(border_color=theme.ACCENT_BLUE, border_width=2)
-            elif i == target_idx:
-                row_frame.configure(border_color=theme.ACCENT_GREEN, border_width=2)
-            else:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-
-    def _find_sys_prompt_drop_target(self, y_root: int) -> Optional[int]:
-        for row_frame, idx in self._sys_prompt_rows:
-            ry = row_frame.winfo_rooty()
-            rh = row_frame.winfo_height()
-            if ry <= y_root <= ry + rh:
-                return idx
-        return None
-
-    def _on_sys_prompt_drag_release(self, event):
-        if self._drag_sys_prompt_idx is None:
-            return
-        src_idx = self._drag_sys_prompt_idx
-        self._drag_sys_prompt_idx = None
-        target_idx = self._find_sys_prompt_drop_target(event.y_root)
-
-        for row_frame, _ in self._sys_prompt_rows:
-            try:
-                row_frame.configure(border_color=theme.CARD_BORDER, border_width=1)
-            except Exception:
-                pass
-
-        if target_idx is not None and target_idx != src_idx and 0 <= target_idx < len(self.config.ai.system_prompts):
-            sp = self.config.ai.system_prompts.pop(src_idx)
-            self.config.ai.system_prompts.insert(target_idx, sp)
-            self.config_mgr.save()
-            self._refresh_sys_prompts_view()
-            self.log(f"Moved system prompt '{sp.name}' to position #{target_idx + 1}.", "info")
+    def _move_system_prompt(self, src_idx: int, target_idx: int):
+        sp = self.config.ai.system_prompts.pop(src_idx)
+        self.config.ai.system_prompts.insert(target_idx, sp)
+        self.config_mgr.save()
+        self._refresh_sys_prompts_view()
+        self.log(f"Moved system prompt '{sp.name}'.", "info")
 
     def _on_add_system_prompt(self):
         dialog = ctk.CTkToplevel(self.root)
@@ -4056,7 +3605,7 @@ class UltimateApp:
         sp = self.config.ai.system_prompts[index]
 
         dialog = ctk.CTkToplevel(self.root)
-        dialog.title(f"Edit System Prompt #{index + 1}")
+        dialog.title("Edit System Prompt")
         dialog.geometry("540x440")
         dialog.resizable(False, False)
         dialog.transient(self.root)
@@ -4117,555 +3666,181 @@ class UltimateApp:
             self._refresh_sys_prompts_view()
             self.log("Reset system prompts to defaults.", "info")
 
-    def _on_ai_provider_changed(self, choice: str):
-        if "gemini" in choice.lower():
-            if not self.ai_model_entry.get().strip() or "gpt" in self.ai_model_entry.get().lower():
-                self.ai_model_entry.delete(0, "end")
-                self.ai_model_entry.insert(0, "gemini-2.5-flash")
-        else:
-            if not self.ai_model_entry.get().strip() or "gemini" in self.ai_model_entry.get().lower():
-                self.ai_model_entry.delete(0, "end")
-                self.ai_model_entry.insert(0, "gpt-4o-mini")
-        self._update_thinking_budget_slider_limits()
+    def _set_button_svg(self, btn, name: str, size: int = 18, colour: str = "#e5e7eb"):
+        """Vector icon (assets/icons/<name>.svg) on a button; sharp on retina through the native loader on macOS."""
+        try:
+            polys = load_svg(os.path.join(get_bundle_dir(), "assets", "icons", f"{name}.svg"), colour)
+            pil = render_pil(polys, size * 4)
+            img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
+            btn.configure(image=img, compound="left")
+            refs = self.__dict__.setdefault("_btn_icon_refs", [])      # keep the images alive
+            refs.append(img)
+            if sys.platform == "darwin":
+                try:
+                    native = native_image(btn, polys, size)
+                    btn._image_label.configure(image=native)
+                    refs.append(native)
+                except Exception:
+                    pass
+        except Exception:
+            btn.configure(text="Show" if name == "eye" else "Hide", width=56)    # never leave the button without a label
 
-    def _update_thinking_budget_slider_limits(self):
-        if not hasattr(self, "ai_thinking_budget_slider") or not hasattr(self, "lbl_thinking_budget"):
+    # ---- saved AI assistants -------------------------------------------------
+    def _update_ai_hint(self):
+        if not hasattr(self, "lbl_ai_hint"):
             return
-        prov_val = self.ai_provider_combo.get() if hasattr(self, "ai_provider_combo") else ""
-        model = self.ai_model_entry.get().strip().lower() if hasattr(self, "ai_model_entry") else ""
-        is_gemini = "gemini" in prov_val.lower()
-
-        if is_gemini:
-            if "pro" in model:
-                # Pro models support up to 24576 tokens
-                max_val = 24576
-                steps = 96
-            elif "1.5" in model:
-                # Older Gemini 1.5 models do not support thinking
-                max_val = 0
-                steps = 1
-            else:
-                # Gemini 2.5 Flash supports up to 8192
-                max_val = 8192
-                steps = 64
+        if self.config.active_profile().is_configured:
+            self.lbl_ai_hint.pack_forget()
         else:
-            # OpenAI / MetaCentrum
-            max_val = 8192
-            steps = 64
+            self.lbl_ai_hint.configure(
+                text="The default assistant has no API key yet, so AI answers are off (the cache note is used instead). "
+                     "Press Edit, choose the provider and paste Base URL, model and key (free keys: Groq, OpenRouter, "
+                     "Google AI Studio). Press ? for step-by-step help.")
+            self.lbl_ai_hint.pack(anchor="w", padx=12, pady=(0, 4), before=self.ai_hint_anchor)
 
-        current_val = self.ai_thinking_budget_slider.get()
-        if max_val == 0:
-            self.ai_thinking_budget_slider.configure(state="disabled")
-            self.lbl_thinking_budget.configure(text="Not supported (non-thinking model)")
-        else:
-            self.ai_thinking_budget_slider.configure(state="normal", from_=0, to=max_val, number_of_steps=steps)
-            if current_val > max_val:
-                self.ai_thinking_budget_slider.set(max_val)
-            self._on_thinking_budget_changed(self.ai_thinking_budget_slider.get())
-
-    def _format_thinking_budget(self, val: float) -> str:
-        tokens = int(round(val / 128.0) * 128)
-        if tokens <= 0:
-            return "0 (Disabled / Instant ~1s)"
-        elif tokens <= 512:
-            return f"{tokens} tok. (Fast ~2-3s)"
-        elif tokens <= 1024:
-            return f"{tokens} tok. (Balanced ~4s)"
-        elif tokens <= 4096:
-            return f"{tokens} tok. (Deep thinking ~6-10s)"
-        elif tokens <= 8192:
-            return f"{tokens} tok. (Max for Flash ~15s+)"
-        else:
-            return f"{tokens} tok. (Pro model / Deep ~20s+)"
-
-    def _on_thinking_budget_changed(self, val: float):
-        tokens = int(round(val / 128.0) * 128)
-        if hasattr(self, "lbl_thinking_budget"):
-            self.lbl_thinking_budget.configure(text=self._format_thinking_budget(tokens))
-
-    def _toggle_ai_key_visibility(self):
-        if self.ai_key_entry.cget("show") == "*":
-            self.ai_key_entry.configure(show="")
-            self.btn_toggle_ai_key.configure(text="🔒")
-        else:
-            self.ai_key_entry.configure(show="*")
-            self.btn_toggle_ai_key.configure(text="👁")
-
-    def _on_test_ai_connection(self):
-        prov_val = self.ai_provider_combo.get()
-        provider = "gemini" if "gemini" in prov_val.lower() else "openai"
-        base_url = self.ai_base_url_entry.get().strip()
-        model = self.ai_model_entry.get().strip()
-        api_key = self.ai_key_entry.get().strip()
-        budget = int(round(self.ai_thinking_budget_slider.get() / 128.0) * 128) if hasattr(self, "ai_thinking_budget_slider") else 1024
-        prompt = self.config.ai.system_prompts[0].prompt if self.config.ai.system_prompts else ""
-
-        if not api_key:
-            messagebox.showwarning("AI Test", "Please enter an API key first.", parent=self.root)
+    def _refresh_ai_profiles_view(self):
+        if not hasattr(self, "ai_profiles_frame"):
             return
+        for w in self.ai_profiles_frame.winfo_children():
+            w.destroy()
+        self._ai_drag.reset()
+        active = self.config.active_profile().name
+        for idx, prof in enumerate(self.config.ai_profiles):
+            is_active = prof.name == active
+            row = ctk.CTkFrame(self.ai_profiles_frame, fg_color=theme.CARD_BG, corner_radius=6,
+                               border_width=1, border_color=theme.CARD_BORDER)
+            row.pack(fill="x", pady=2)
+            handle = ctk.CTkLabel(row, text=" ☰ ", font=ctk.CTkFont(size=14, weight="bold"),
+                                  text_color=theme.TEXT_MUTED, cursor="fleur")
+            handle.pack(side="left", padx=(8, 4))
+            name = ctk.CTkLabel(row, text=f"{prof.name} (DEFAULT)" if is_active else prof.name,
+                                font=ctk.CTkFont(weight="bold"))
+            name.pack(side="left", padx=(4, 4), pady=6)
+            summary = ctk.CTkLabel(row, text=prof.model or "default model",
+                                   font=ctk.CTkFont(size=11), text_color=theme.TEXT_MUTED)
+            summary.pack(side="left", padx=4, pady=6)
+            if not prof.is_configured:
+                ctk.CTkLabel(row, text="no API key", font=ctk.CTkFont(size=11),
+                             text_color=theme.ACCENT_YELLOW).pack(side="left", padx=6)
+            self._ai_drag.add_row(row, idx, handle)
+            ctk.CTkButton(
+                row, text="Delete", width=65, height=26, fg_color=theme.ACCENT_RED, hover_color=theme.ACCENT_RED_HOVER,
+                state="normal" if len(self.config.ai_profiles) > 1 else "disabled",
+                command=lambda i=idx: self._delete_ai_profile(i)).pack(side="right", padx=4)
+            ctk.CTkButton(
+                row, text="Edit", width=55, height=26, fg_color=theme.ACCENT_BLUE, hover_color=theme.ACCENT_BLUE_HOVER,
+                command=lambda i=idx: self._edit_ai_profile(i)).pack(side="right", padx=4)
+            if not is_active:
+                ctk.CTkButton(
+                    row, text="Set default", width=85, height=26,
+                    command=lambda i=idx: self._select_ai_profile(i)).pack(side="right", padx=4)
 
-        test_cfg = AiConfig(
-            enabled=True,
-            provider=provider,
-            base_url=base_url,
-            model=model,
-            api_key=api_key,
-            thinking_budget=budget,
-            system_prompts=self.config.ai.system_prompts,
-            system_prompt=prompt
-        )
+    def _select_ai_profile(self, idx: int):
+        """Use this assistant for AI answers."""
+        if not (0 <= idx < len(self.config.ai_profiles)):
+            return
+        if self.config.ai_profiles[idx].name == self.config.active_profile().name:
+            return
+        self.config.sync_ai_to_profile()
+        self.config.activate_ai_profile(self.config.ai_profiles[idx].name)
+        self._refresh_ai_profiles_view()
+        self._update_ai_hint()
+        self.config_mgr.save()
 
-        self.btn_test_ai.configure(state="disabled", text="Testing...")
-        self.lbl_ai_test_status.configure(text="Pinging AI endpoint...", text_color=theme.TEXT_MUTED)
+    def _add_ai_profile(self):
+        AiAssistantDialog(self, None, [p.name for p in self.config.ai_profiles],
+                          lambda values: self._save_ai_profile(None, values))
 
-        def worker():
-            ok, msg = AiService.test_connection(test_cfg)
-            def done():
-                self.btn_test_ai.configure(state="normal", text="Test AI Connection")
-                if ok:
-                    self.lbl_ai_test_status.configure(text="✅ " + msg[:50], text_color=theme.ACCENT_GREEN)
-                    messagebox.showinfo("AI Connection", f"Success!\n\n{msg}", parent=self.root)
-                else:
-                    self.lbl_ai_test_status.configure(text="❌ " + msg[:40], text_color=theme.ACCENT_RED)
-                    messagebox.showerror("AI Connection Failed", f"Connection failed:\n\n{msg}", parent=self.root)
-            self.root.after(0, done)
+    def _edit_ai_profile(self, idx: int):
+        if not (0 <= idx < len(self.config.ai_profiles)):
+            return
+        others = [p.name for i, p in enumerate(self.config.ai_profiles) if i != idx]
+        AiAssistantDialog(self, self.config.ai_profiles[idx], others,
+                          lambda values: self._save_ai_profile(idx, values))
 
-        threading.Thread(target=worker, daemon=True).start()
+    def _save_ai_profile(self, idx: Optional[int], v: Dict[str, Any]):
+        """Store the pop-up's values. A new assistant becomes the active one; edits keep the selection."""
+        self.config.sync_ai_to_profile()
+        if idx is None:
+            prof = AiProfile()
+            self.config.ai_profiles.append(prof)
+        else:
+            prof = self.config.ai_profiles[idx]
+        was_active = idx is not None and prof.name == self.config.active_profile().name
+        prof.name, prof.provider, prof.base_url = str(v["name"]), str(v["provider"]), str(v["base_url"])
+        prof.model, prof.api_key, prof.thinking_budget = str(v["model"]), str(v["api_key"]), int(v["thinking_budget"])
+        if idx is None or was_active:
+            self.config.activate_ai_profile(prof.name)
+        self._refresh_ai_profiles_view()
+        self._update_ai_hint()
+        self.config_mgr.save()
+        self.log(f"AI assistant '{prof.name}' saved.", "success")
+
+    def _delete_ai_profile(self, idx: int):
+        if len(self.config.ai_profiles) <= 1 or not (0 <= idx < len(self.config.ai_profiles)):
+            return
+        prof = self.config.ai_profiles[idx]
+        if not messagebox.askyesno("Delete assistant", f"Delete the AI assistant '{prof.name}' including its API key?",
+                                   parent=self.root):
+            return
+        was_active = prof.name == self.config.active_profile().name
+        self.config.sync_ai_to_profile()
+        self.config.ai_profiles.pop(idx)
+        if was_active:
+            self.config.activate_ai_profile(self.config.ai_profiles[0].name)
+        self._refresh_ai_profiles_view()
+        self._update_ai_hint()
+        self.config_mgr.save()
+        self.log(f"Deleted AI assistant '{prof.name}'.", "info")
+
+    def _move_ai_profile(self, src_idx: int, target_idx: int):
+        prof = self.config.ai_profiles.pop(src_idx)
+        self.config.ai_profiles.insert(target_idx, prof)
+        self._refresh_ai_profiles_view()
+        self.config_mgr.save()
+        self.log(f"Moved AI assistant '{prof.name}'.", "info")
 
     # --------------------------------------------------------------------------
     # Send Concepts & Answer Approval UI Actions
     # --------------------------------------------------------------------------
 
-    def _on_toggle_send_answers(self):
-        val = self.var_send_answers.get()
-        self.config.send_answers = val
-        self.config_mgr.save()
-        if self.logger_mode_var.get() in ("DRAFTS", "CONCEPTS"):
-            if val:
-                self.logger_left_box.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=5, pady=5)
-                self.logger_left_box.grid_rowconfigure(2, weight=1)
-                self.frame_approval_left.grid(row=2, column=0, columnspan=2, padx=0, pady=(2, 0), sticky="nsew")
-                if hasattr(self, "frame_gc_codes_input"):
-                    self.frame_gc_codes_input.pack_forget()
-                if hasattr(self, "frame_approval_right"):
-                    self.frame_approval_right.pack(fill="both", expand=True)
-                if hasattr(self, "logger_right_box"):
-                    self.logger_right_box.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
-            else:
-                self.frame_approval_left.grid_remove()
-                self.logger_left_box.grid_rowconfigure(2, weight=0)
-                if hasattr(self, "frame_approval_right"):
-                    self.frame_approval_right.pack_forget()
-                if hasattr(self, "logger_right_box"):
-                    self.logger_right_box.grid_remove()
-                self.logger_left_box.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
+    def _on_worker_ask_answer(self, payload: Dict[str, Any], send_log: bool = True) -> Tuple[str, str, str]:
+        """Worker thread: block until the answer window returns Send / Skip / Stop."""
+        return self.answer_window.ask(payload, send_log)
 
-    def _on_approval_template_changed(self, choice: str):
-        self.config.selected_answer_template = choice
-        self.config_mgr.save()
-        self._update_approval_preview()
-
-    def _on_ans_blank_clicked(self):
-        self.txt_approval_answers.delete("1.0", "end")
-        self._update_approval_preview()
-
-    def _on_ans_note_clicked(self):
-        note_ans = self._current_approval_data.get("extracted_answers", "")
-        self.txt_approval_answers.delete("1.0", "end")
-        self.txt_approval_answers.insert("1.0", note_ans)
-        self._update_approval_preview()
-
-    def _on_ans_ai_clicked(self):
-        self._trigger_ai_for_current_cache()
-
-    def _trigger_ai_for_current_cache(self):
-        if not self.config.ai.api_key:
-            messagebox.showwarning(
-                "AI Key Missing",
-                "Please configure your AI API key in the Settings tab first.",
-                parent=self.root
-            )
-            return
-
-        gccode = self._current_approval_data.get("gccode", "")
-        name = self._current_approval_data.get("name", "")
-        listing = self._current_approval_data.get("listing", "")
-        note = self._current_approval_data.get("note", "")
-
-        self.txt_approval_answers.delete("1.0", "end")
-        self.txt_approval_answers.insert("1.0", "⏳ Generuji odpovědi pomocí AI (na clusteru může trvat 30–60 s)...")
-        self.txt_approval_answers.configure(state="disabled")
-        self.btn_send_answer.configure(state="disabled")
-        self.btn_skip_answer.configure(state="disabled")
-
-        tmpl_name = self.combo_answer_templates.get() if hasattr(self, "combo_answer_templates") else ""
-        matched_tmpl = next((t for t in self.config.answer_templates if t.name == tmpl_name), None)
-        active_ai_prompt_name = matched_tmpl.ai_prompt if (matched_tmpl and matched_tmpl.ai_prompt) else None
-
-        def worker():
-            ok, res = AiService.generate_answers(
-                config=self.config.ai,
-                listing=listing,
-                note=note,
-                gc_code=gccode,
-                cache_name=name,
-                prompt_name=active_ai_prompt_name
-            )
-            def done():
-                self.txt_approval_answers.configure(state="normal")
-                self.txt_approval_answers.delete("1.0", "end")
-                if ok:
-                    self.txt_approval_answers.insert("1.0", res)
-                    self.log(f"AI generated answers for {gccode}.", "success")
-                else:
-                    self.txt_approval_answers.insert("1.0", self._current_approval_data.get("extracted_answers", ""))
-                    self.log(f"AI generation failed: {res}", "warning")
-                    messagebox.showwarning(
-                        "AI Generation",
-                        f"Failed to generate answers with AI:\n\n{res}\n\nReverting to cache note.",
-                        parent=self.root
-                    )
-                self.btn_send_answer.configure(state="normal")
-                self.btn_skip_answer.configure(state="normal")
-                self._update_approval_preview()
-            self.root.after(0, done)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _open_current_cache_in_browser(self):
-        gccode = self._current_approval_data.get("gccode", "")
-        if gccode:
-            webbrowser.open(f"https://coord.info/{gccode}")
-
-    def _open_current_owner_in_browser(self):
-        owner_guid = self._current_approval_data.get("owner_guid", "")
-        owner_name = self._current_approval_data.get("owner_name", "")
-        if owner_guid:
-            webbrowser.open(f"https://www.geocaching.com/p/?guid={owner_guid}")
-        elif owner_name:
-            webbrowser.open(f"https://www.geocaching.com/p/?u={urllib.parse.quote(owner_name)}")
-
-    def _open_listing_and_notes_dialog(self):
-        payload = getattr(self, "_current_approval_data", {})
-        if not payload:
-            return
-
-        gccode = payload.get("gccode", "")
-        name = payload.get("name", "")
-        ctype = payload.get("cache_type", "")
-        owner = payload.get("owner_name", "")
-        owner_guid = payload.get("owner_guid", "")
-        note = (payload.get("note") or "").strip()
-        listing = (payload.get("listing") or "").strip()
-
-        dlg = ctk.CTkToplevel(self.root)
-        dlg.title(f"Listing & Notes: {gccode} - {name}")
-        dlg.geometry("820x680")
-        dlg.minsize(600, 450)
-
-        # Bring to front
-        dlg.lift()
-        dlg.focus_force()
-
-        hand_cur = "pointinghand" if sys.platform == "darwin" else "hand2"
-
-        # Header frame
-        hdr = ctk.CTkFrame(dlg, fg_color="#182234", corner_radius=0)
-        hdr.pack(fill="x")
-
-        hdr_row1 = ctk.CTkFrame(hdr, fg_color="transparent")
-        hdr_row1.pack(fill="x", padx=16, pady=(10, 2))
-
-        lbl_type = ctk.CTkLabel(
-            hdr_row1,
-            text=f"{ctype}: ",
-            font=ctk.CTkFont(size=14, weight="bold"),
-            text_color="#f1f5f9"
-        )
-        lbl_type.pack(side="left")
-
-        lbl_gc = ctk.CTkLabel(
-            hdr_row1,
-            text=gccode,
-            font=ctk.CTkFont(size=14, weight="bold"),
-            text_color="#38bdf8",
-            cursor=hand_cur
-        )
-        lbl_gc.pack(side="left")
-        lbl_gc.bind("<Button-1>", lambda e: webbrowser.open(f"https://coord.info/{gccode}"))
-        lbl_gc.bind("<Enter>", lambda e: lbl_gc.configure(text_color="#7dd3fc"))
-        lbl_gc.bind("<Leave>", lambda e: lbl_gc.configure(text_color="#38bdf8"))
-
-        ctk.CTkLabel(
-            hdr_row1,
-            text=f" – {name}",
-            font=ctk.CTkFont(size=14, weight="bold"),
-            text_color="#f1f5f9"
-        ).pack(side="left", padx=(2, 0))
-
-        hdr_row2 = ctk.CTkFrame(hdr, fg_color="transparent")
-        hdr_row2.pack(fill="x", padx=16, pady=(0, 10))
-
-        ctk.CTkLabel(hdr_row2, text="Owner: ", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED).pack(side="left")
-        lbl_own = ctk.CTkLabel(
-            hdr_row2,
-            text=owner or "Unknown",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#38bdf8",
-            cursor=hand_cur
-        )
-        lbl_own.pack(side="left")
-        if owner_guid:
-            lbl_own.bind("<Button-1>", lambda e: webbrowser.open(f"https://www.geocaching.com/p/?guid={owner_guid}"))
-        elif owner:
-            lbl_own.bind("<Button-1>", lambda e: webbrowser.open(f"https://www.geocaching.com/p/?u={urllib.parse.quote(owner)}"))
-        lbl_own.bind("<Enter>", lambda e: lbl_own.configure(text_color="#7dd3fc"))
-        lbl_own.bind("<Leave>", lambda e: lbl_own.configure(text_color="#38bdf8"))
-
-        content_frame = ctk.CTkFrame(dlg, fg_color="transparent")
-        content_frame.pack(fill="both", expand=True, padx=14, pady=10)
-
-        # Personal Note section
-        note_box = ctk.CTkFrame(content_frame, fg_color="#1e2430", corner_radius=6, border_width=1, border_color="#334155")
-        note_box.pack(fill="x", pady=(0, 10))
-
-        note_hdr = ctk.CTkFrame(note_box, fg_color="transparent")
-        note_hdr.pack(fill="x", padx=10, pady=(6, 2))
-        ctk.CTkLabel(note_hdr, text="Personal Note (poznámka):", font=ctk.CTkFont(size=12, weight="bold"), text_color="#38bdf8").pack(side="left")
-
-        txt_note = ctk.CTkTextbox(note_box, height=90, wrap="word", fg_color="#12161f")
-        txt_note.pack(fill="x", padx=10, pady=(0, 8))
-        txt_note.insert("1.0", note if note else "(No personal note recorded)")
-        txt_note.configure(state="disabled")
-
-        # Listing Text section
-        list_box = ctk.CTkFrame(content_frame, fg_color="#1e2430", corner_radius=6, border_width=1, border_color="#334155")
-        list_box.pack(fill="both", expand=True)
-
-        list_hdr = ctk.CTkFrame(list_box, fg_color="transparent")
-        list_hdr.pack(fill="x", padx=10, pady=(6, 2))
-        ctk.CTkLabel(list_hdr, text="Listing Text (popis keše a otázky):", font=ctk.CTkFont(size=12, weight="bold"), text_color="#38bdf8").pack(side="left")
-
-        txt_listing = ctk.CTkTextbox(list_box, wrap="word", fg_color="#12161f")
-        txt_listing.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-        txt_listing.insert("1.0", listing if listing else "(No listing text available)")
-        txt_listing.configure(state="disabled")
-
-        # Bottom buttons row
-        dlg_btn_row = ctk.CTkFrame(dlg, fg_color="transparent")
-        dlg_btn_row.pack(fill="x", padx=14, pady=(4, 12))
-
-        def copy_all():
-            full_text = f"=== {gccode}: {name} ===\n\n[Personal Note]:\n{note}\n\n[Listing]:\n{listing}"
-            self.root.clipboard_clear()
-            self.root.clipboard_append(full_text)
-            self.log(f"Copied listing and note for {gccode} to clipboard.", "info")
-
-        ctk.CTkButton(dlg_btn_row, text="Copy all to clipboard", fg_color="#4f46e5", hover_color="#4338ca", height=32, command=copy_all).pack(side="left")
-        ctk.CTkButton(dlg_btn_row, text="Close", fg_color=theme.CARD_BORDER, hover_color=theme.CARD_BG, width=90, height=32, command=dlg.destroy).pack(side="right")
-
-    def _on_copy_listing_to_clipboard(self):
-        gccode = self._current_approval_data.get("gccode", "")
-        name = self._current_approval_data.get("name", "")
-        listing = self._current_approval_data.get("listing", "")
-        note = self._current_approval_data.get("note", "")
-
-        text_to_copy = (
-            f"=== LISTING: {gccode} - {name} ===\n\n"
-            f"{listing}\n\n"
-            f"=== POZNÁMKA / NOTE ===\n"
-            f"{note if note.strip() else '(žádná poznámka / no note)'}"
-        )
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text_to_copy)
-        self.log(f"Listing and note for {gccode} copied to clipboard.", "info")
-
-    def _update_approval_preview(self):
-        tmpl_name = self.combo_answer_templates.get() if hasattr(self, "combo_answer_templates") else ""
-        tmpl_text = ""
-        for t in self.config.answer_templates:
-            if t.name == tmpl_name:
-                tmpl_text = t.text
-                break
-        if not tmpl_text and self.config.answer_templates:
-            tmpl_text = self.config.answer_templates[0].text
-        if not tmpl_text:
-            tmpl_text = "[...]"
-
-        answers = self.txt_approval_answers.get("1.0", "end").strip() if hasattr(self, "txt_approval_answers") else ""
-        gccode = self._current_approval_data.get("gccode", "")
-        cname = self._current_approval_data.get("name", "")
-        full = format_answer_message(
-            template_text=tmpl_text,
-            answers=answers,
-            username=self.client.logged_in_username if self.client else "",
-            gccode=gccode,
-            cache_name=cname
-        )
-        if hasattr(self, "txt_approval_preview"):
-            self.txt_approval_preview.configure(state="normal")
-            self.txt_approval_preview.delete("1.0", "end")
-            self.txt_approval_preview.insert("1.0", full)
-            self.txt_approval_preview.configure(state="disabled")
-
-    def _on_approve_send_clicked(self):
-        answers = self.txt_approval_answers.get("1.0", "end").strip()
-        tmpl_name = self.combo_answer_templates.get()
-        self._approval_result = ("SEND", answers, tmpl_name)
-        self.btn_send_answer.configure(state="disabled")
-        self.btn_skip_answer.configure(state="disabled")
-        if hasattr(self, "btn_view_listing"):
-            self.btn_view_listing.configure(state="disabled")
-        if hasattr(self, "btn_copy_listing"):
-            self.btn_copy_listing.configure(state="disabled")
-        if hasattr(self, "lbl_appr_gccode"):
-            self.lbl_appr_gccode.pack_forget()
-        if hasattr(self, "lbl_appr_title"):
-            self.lbl_appr_title.configure(text="Processing...", text_color="#94a3b8")
-        if hasattr(self, "lbl_appr_owner_label"):
-            self.lbl_appr_owner_label.pack_forget()
-        if hasattr(self, "lbl_appr_owner_val"):
-            self.lbl_appr_owner_val.pack_forget()
-        self._approval_event.set()
-
-    def _on_approve_skip_clicked(self):
-        self._approval_result = ("SKIP", "", "")
-        self.btn_send_answer.configure(state="disabled")
-        self.btn_skip_answer.configure(state="disabled")
-        if hasattr(self, "btn_view_listing"):
-            self.btn_view_listing.configure(state="disabled")
-        if hasattr(self, "btn_copy_listing"):
-            self.btn_copy_listing.configure(state="disabled")
-        if hasattr(self, "lbl_appr_type"):
-            self.lbl_appr_type.pack_forget()
-        if hasattr(self, "lbl_appr_gccode"):
-            self.lbl_appr_gccode.pack_forget()
-        if hasattr(self, "lbl_appr_name"):
-            self.lbl_appr_name.pack_forget()
-            self.lbl_appr_name.configure(text="Processing...", text_color="#94a3b8")
-            self.lbl_appr_name.pack(side="left", fill="x", expand=True)
-        if hasattr(self, "lbl_appr_owner_label"):
-            self.lbl_appr_owner_label.pack_forget()
-        if hasattr(self, "lbl_appr_owner_val"):
-            self.lbl_appr_owner_val.pack_forget()
-        self._approval_event.set()
-
-    def _show_approval_request(self, payload: Dict[str, Any]):
-        self._current_approval_data = payload
-        gccode = payload.get("gccode", "")
-        name = payload.get("name", "")
-        ctype = payload.get("cache_type", "")
-        owner = payload.get("owner_name", "")
-
-        # Header card updates: "EarthCache: GC845QZ – „Taschen“ aus..."
-        if hasattr(self, "lbl_appr_type"):
-            self.lbl_appr_type.pack_forget()
-            self.lbl_appr_type.configure(text=f"{ctype}: ")
-            self.lbl_appr_type.pack(side="left")
-
-        if hasattr(self, "lbl_appr_gccode"):
-            self.lbl_appr_gccode.pack_forget()
-            self.lbl_appr_gccode.configure(text=gccode)
-            self.lbl_appr_gccode.pack(side="left")
-
-        if hasattr(self, "lbl_appr_name"):
-            self.lbl_appr_name.pack_forget()
-            self.lbl_appr_name.configure(text=f" – {name}", text_color="#f1f5f9")
-            self.lbl_appr_name.pack(side="left", fill="x", expand=True)
-
-        if hasattr(self, "lbl_appr_owner_label"):
-            self.lbl_appr_owner_label.pack_forget()
-            self.lbl_appr_owner_label.pack(side="left")
-        if hasattr(self, "lbl_appr_owner_val"):
-            self.lbl_appr_owner_val.pack_forget()
-            self.lbl_appr_owner_val.configure(text=owner or "Unknown")
-            self.lbl_appr_owner_val.pack(side="left")
-
-        # Enable View listing & note, and Copy to clipboard buttons
-        if hasattr(self, "btn_view_listing"):
-            self.btn_view_listing.configure(state="normal")
-        if hasattr(self, "btn_copy_listing"):
-            self.btn_copy_listing.configure(state="normal")
-
-        # Populate answers
-        source = (self.config.default_answer_source or "note").lower()
-        note_ans = payload.get("extracted_answers", "")
-
-        self.txt_approval_answers.configure(state="normal")
-        self.txt_approval_answers.delete("1.0", "end")
-        if source == "blank":
-            pass
-        elif source == "ai" and self.config.ai.api_key:
-            self._trigger_ai_for_current_cache()
+    def _on_answer_pending(self, show: bool):
+        """Banner above Start / Stop (like the resume banner): reopens the answer window while a request waits."""
+        if show:
+            aw = self.answer_window
+            gc = aw.data.get("gccode", "")
+            self.banner_answers.set_text(
+                f"Answer to owner pending: {gc}" if aw.pending else "Auto-sending answers to cache owners...")
+            if not self.banner_answers.winfo_ismapped():
+                self.banner_answers.pack(fill="x", pady=6, padx=6, before=self.btn_log_start.master)
         else:
-            self.txt_approval_answers.insert("1.0", note_ans)
+            self.banner_answers.pack_forget()
 
-        self._update_approval_preview()
-        self.btn_send_answer.configure(state="normal")
-        self.btn_skip_answer.configure(state="normal")
+    def _show_logger_filter_bar(self, visible: bool):
+        """Cache type icons under 'Log text' (label in column 0, icons start where the log text box starts)."""
+        if visible:
+            self.lbl_cache_types.grid(row=4, column=0, padx=10, pady=(10, 4), sticky="nw")
+            self.filter_bar_logger.grid(row=4, column=1, padx=10, pady=(6, 8), sticky="w")
+        else:
+            self.lbl_cache_types.grid_remove()
+            self.filter_bar_logger.grid_remove()
 
-    def _reset_approval_panel_to_idle(self):
-        if hasattr(self, "lbl_appr_type"):
-            self.lbl_appr_type.pack_forget()
-        if hasattr(self, "lbl_appr_gccode"):
-            self.lbl_appr_gccode.pack_forget()
-        if hasattr(self, "lbl_appr_name"):
-            self.lbl_appr_name.pack_forget()
-            self.lbl_appr_name.configure(
-                text="Waiting for EarthCache / Virtual Cache drafts...",
-                text_color="#94a3b8"
-            )
-            self.lbl_appr_name.pack(side="left", fill="x", expand=True)
-        if hasattr(self, "lbl_appr_owner_label"):
-            self.lbl_appr_owner_label.pack_forget()
-        if hasattr(self, "lbl_appr_owner_val"):
-            self.lbl_appr_owner_val.pack_forget()
-        if hasattr(self, "btn_view_listing"):
-            self.btn_view_listing.configure(state="disabled")
-        if hasattr(self, "btn_copy_listing"):
-            self.btn_copy_listing.configure(state="disabled")
-        if hasattr(self, "txt_approval_answers"):
-            self.txt_approval_answers.configure(state="normal")
-            self.txt_approval_answers.delete("1.0", "end")
-        if hasattr(self, "txt_approval_preview"):
-            self.txt_approval_preview.configure(state="normal")
-            self.txt_approval_preview.delete("1.0", "end")
-            self.txt_approval_preview.configure(state="disabled")
-        if hasattr(self, "btn_send_answer"):
-            self.btn_send_answer.configure(state="disabled")
-        if hasattr(self, "btn_skip_answer"):
-            self.btn_skip_answer.configure(state="disabled")
-        self._current_approval_data = {}
+    def _new_filter_bar(self, parent, title: Optional[str] = None) -> CacheTypeFilterBar:
+        """Create a type filter bar bound to the shared config.filters; all bars stay in sync."""
+        bar = CacheTypeFilterBar(parent, self.config.filters, on_change=self._on_filter_bar_changed, title=title)
+        self._filter_bars.append(bar)
+        return bar
 
-    def _on_worker_ask_answer(self, payload: Dict[str, Any]) -> Tuple[str, str, str]:
-        """
-        Invoked from worker thread when an EarthCache or Virtual Cache concept is encountered.
-        Blocks worker thread until user takes action in GUI.
-        """
-        self._approval_event.clear()
-        self.root.after(0, lambda: self._show_approval_request(payload))
-        self._approval_event.wait()
-        return self._approval_result
-
-    def _on_toggle_filters(self):
-        self.config.filters.omit_virtual = self.var_omit_virtual.get()
-        self.config.filters.omit_webcam = self.var_omit_virtual.get()
-        self.config.filters.omit_earthcache = self.var_omit_earth.get()
-        self.config.filters.omit_events = self.var_omit_events.get()
-        self.config.filters.omit_traditional = self.var_omit_traditional.get()
-        self.config.filters.omit_other = self.var_omit_other.get()
+    def _on_filter_bar_changed(self):
+        for bar in self._filter_bars:
+            bar.refresh()
         self.config_mgr.save()
-        self.log(
-            f"Filters updated: Virtual/Webcam={self.config.filters.omit_virtual}, "
-            f"Earth={self.config.filters.omit_earthcache}, "
-            f"Events={self.config.filters.omit_events}, "
-            f"Traditional={self.config.filters.omit_traditional}, "
-            f"Other={self.config.filters.omit_other}.",
-            "info"
-        )
-
-    def _on_toggle_omit_virtual_earth(self):
-        self._on_toggle_filters()
+        if hasattr(self, "seg_answers"):
+            self._update_answer_mode_ui()         # the Send answers row follows the EarthCache / Virtual icons
 
     def _on_toggle_geodeep_notes(self):
         self.config.geodeep_notes.include_date = self.var_geodeep_date.get()
@@ -4681,65 +3856,81 @@ class UltimateApp:
             "info"
         )
 
+    def _safety_entries(self):
+        return (self.entry_min_delay, self.entry_max_delay, self.entry_breather_interval, self.entry_breather_dur)
+
+    def _show_safety_values(self, values):
+        for entry, value in zip(self._safety_entries(), values):
+            entry.delete(0, "end")
+            entry.insert(0, str(value))
+
+    @staticmethod
+    def _fit_wrap(label, margin: int = 44) -> None:
+        """Wrap a description label at the width of its container, so narrow windows never clip the text."""
+        parent = label.master
+
+        def fit(_e=None) -> None:
+            width = parent.winfo_width()
+            if width > 1:
+                label.configure(wraplength=max(200, width - margin))
+        parent.bind("<Configure>", fit, add="+")
+        fit()
+
     def _on_set_safety_defaults(self):
-        self.entry_min_delay.delete(0, "end")
-        self.entry_min_delay.insert(0, "0.7")
-        self.entry_max_delay.delete(0, "end")
-        self.entry_max_delay.insert(0, "1.2")
-        self.entry_breather_interval.delete(0, "end")
-        self.entry_breather_interval.insert(0, "50")
-        self.entry_breather_dur.delete(0, "end")
-        self.entry_breather_dur.insert(0, "4.0")
+        self._show_safety_values(("0.7", "1.2", "50", "4.0"))
+        self._apply_safety()
         self.log("Restored default safety pacing values.", "info")
 
-    def _save_settings(self):
+    def _apply_safety(self, _event=None):
+        """Safety pacing is saved as soon as a field is left (Tab / click away / Enter); an invalid entry is undone."""
+        cfg = self.config.safety
         try:
-            self.config.safety.min_delay_seconds = float(self.entry_min_delay.get().strip())
-            self.config.safety.max_delay_seconds = float(self.entry_max_delay.get().strip())
-            self.config.safety.breather_interval = int(self.entry_breather_interval.get().strip())
-            self.config.safety.breather_duration_seconds = float(self.entry_breather_dur.get().strip())
+            lo = float(self.entry_min_delay.get().strip().replace(",", "."))
+            hi = float(self.entry_max_delay.get().strip().replace(",", "."))
+            interval = int(self.entry_breather_interval.get().strip())
+            duration = float(self.entry_breather_dur.get().strip().replace(",", "."))
+            if lo < 0 or hi < lo or interval < 1 or duration < 0:
+                raise ValueError("min <= max delay, interval >= 1, no negative numbers")
+        except ValueError as exc:
+            self._show_safety_values((cfg.min_delay_seconds, cfg.max_delay_seconds,
+                                      cfg.breather_interval, cfg.breather_duration_seconds))
+            self.log(f"Safety pacing not changed: invalid value ({exc}).", "warning")
+            return
+        if (lo, hi, interval, duration) == (cfg.min_delay_seconds, cfg.max_delay_seconds,
+                                            cfg.breather_interval, cfg.breather_duration_seconds):
+            return
+        cfg.min_delay_seconds, cfg.max_delay_seconds = lo, hi
+        cfg.breather_interval, cfg.breather_duration_seconds = interval, duration
+        self.safety.min_delay, self.safety.max_delay = lo, hi
+        self.safety.breather_interval, self.safety.breather_duration = interval, duration
+        self.config_mgr.save()
+        self.log("Safety pacing saved.", "success")
 
-            # Update active safety manager
-            self.safety.min_delay = self.config.safety.min_delay_seconds
-            self.safety.max_delay = self.config.safety.max_delay_seconds
-            self.safety.breather_interval = self.config.safety.breather_interval
-            self.safety.breather_duration = self.config.safety.breather_duration_seconds
+    def _on_toggle_ai_features(self):
+        """Master switch: hides the AI settings, the AI prompt choice in answer templates and the AI button of the
+        answer window. The assistants stay saved."""
+        self.config.ai_features = bool(self.var_ai_enabled.get())
+        if self.config.ai_features:
+            self.ai_body.pack(fill="x")
+            self._refresh_ai_profiles_view()
+            self._update_ai_hint()
+        else:
+            self.ai_body.pack_forget()
+        self._refresh_answer_templates_view()
+        self.config_mgr.save()
+        self.log("AI functions enabled." if self.config.ai_features else "AI functions disabled.", "info")
 
-            if hasattr(self, "var_omit_virtual"):
-                self.config.filters.omit_virtual = self.var_omit_virtual.get()
-                self.config.filters.omit_webcam = self.var_omit_virtual.get()
-                self.config.filters.omit_earthcache = self.var_omit_earth.get()
-                self.config.filters.omit_events = self.var_omit_events.get()
-                self.config.filters.omit_traditional = self.var_omit_traditional.get()
-                self.config.filters.omit_other = self.var_omit_other.get()
-
-            if hasattr(self, "var_geodeep_date"):
-                self.config.geodeep_notes.include_date = self.var_geodeep_date.get()
-                self.config.geodeep_notes.include_drive_in = self.var_geodeep_drive_in.get()
-                self.config.geodeep_notes.include_verified = self.var_geodeep_verified.get()
-                self.config.geodeep_notes.include_notes = self.var_geodeep_notes.get()
-
-            if hasattr(self, "ai_provider_combo"):
-                prov_val = self.ai_provider_combo.get()
-                self.config.ai.provider = "gemini" if "gemini" in prov_val.lower() else "openai"
-                self.config.ai.base_url = self.ai_base_url_entry.get().strip()
-                self.config.ai.model = self.ai_model_entry.get().strip()
-                self.config.ai.api_key = self.ai_key_entry.get().strip()
-                self.config.ai.enabled = bool(self.config.ai.api_key)
-                if hasattr(self, "ai_thinking_budget_slider"):
-                    tokens = int(round(self.ai_thinking_budget_slider.get() / 128.0) * 128)
-                    self.config.ai.thinking_budget = max(0, tokens)
-                if self.config.ai.system_prompts:
-                    self.config.ai.system_prompt = self.config.ai.system_prompts[0].prompt
-                self.config.default_answer_source = self.ai_default_source_combo.get().strip().lower()
-
-            if self.config_mgr.save():
-                messagebox.showinfo("Saved", "Settings successfully saved to config.json!", parent=self.root)
-                self.log("Configuration updated and saved.", "success")
-            else:
-                messagebox.showerror("Error", "Failed to save config.json", parent=self.root)
-        except ValueError as e:
-            messagebox.showerror("Validation error", f"Invalid number format: {e}", parent=self.root)
+    def _on_default_source_changed(self, choice: str):
+        source = choice.strip().lower()
+        if source == "ai" and not self.config.ai_ready:
+            # nothing to ask without an API key: use the cache note until an assistant is set up
+            self.ai_default_source_combo.set("Note")
+            messagebox.showinfo(
+                "AI assistant", "The default AI assistant has no API key yet, so the cache note stays the default "
+                "source. Add a key (Edit on the assistant) and choose AI again.", parent=self.root)
+            source = "note"
+        self.config.default_answer_source = source
+        self.config_mgr.save()
 
     @staticmethod
     def _parse_to_iso_date(text: str) -> str:
@@ -4785,9 +3976,9 @@ class UltimateApp:
         if self.safety.is_paused:
             self.safety.resume()
             if hasattr(self, "btn_coords_pause"):
-                self.btn_coords_pause.configure(text="⏸ Pause")
+                self.btn_coords_pause.configure(text="Pause")
             if hasattr(self, "btn_log_pause"):
-                self.btn_log_pause.configure(text="⏸ Pause")
+                self.btn_log_pause.configure(text="Pause")
             self.log("Operation resumed.", "info")
         else:
             self.safety.pause()
@@ -4801,9 +3992,7 @@ class UltimateApp:
         if not self.is_running:
             return
         self.safety.cancel()
-        if hasattr(self, "_approval_event"):
-            self._approval_result = ("STOP", "", "")
-            self._approval_event.set()
+        self.answer_window.stop()
         self.log("Stopping operation...", "warning")
         if hasattr(self, "btn_coords_stop"):
             self.btn_coords_stop.configure(state="disabled")
@@ -4883,7 +4072,7 @@ class UltimateApp:
             card.pack(fill="both", expand=True, padx=16, pady=16)
 
             header_color = theme.ACCENT_GREEN if failed == 0 else theme.ACCENT_RED
-            header_text = f"✅ {title} complete!" if failed == 0 else f"⚠️ {title} completed with errors"
+            header_text = f"{title} complete!" if failed == 0 else f"{title} completed with errors"
             ctk.CTkLabel(
                 card,
                 text=header_text,
@@ -4925,21 +4114,30 @@ class UltimateApp:
         if hasattr(self, "btn_coords_start"):
             self.btn_coords_start.configure(state="normal")
         if hasattr(self, "btn_coords_pause"):
-            self.btn_coords_pause.configure(state="disabled", text="⏸ Pause")
+            self.btn_coords_pause.configure(state="disabled", text="Pause")
         if hasattr(self, "btn_coords_stop"):
             self.btn_coords_stop.configure(state="disabled")
         if hasattr(self, "btn_log_start"):
             self.btn_log_start.configure(state="normal")
         if hasattr(self, "btn_log_pause"):
-            self.btn_log_pause.configure(state="disabled", text="⏸ Pause")
+            self.btn_log_pause.configure(state="disabled", text="Pause")
         if hasattr(self, "btn_log_stop"):
             self.btn_log_stop.configure(state="disabled")
         if hasattr(self, "lbl_eta"):
             self.lbl_eta.configure(text="ETA: --:--")
-        self._reset_approval_panel_to_idle()
+        self.answer_window.reset()
 
     def run(self):
         """Start the GUI main loop."""
+        load_error = getattr(self.config_mgr, "load_error", None)
+        if load_error:
+            self.root.after(
+                600,
+                lambda: messagebox.showwarning("GC Autologger - config.json", load_error, parent=self.root),
+            )
+        self.root.update_idletasks()      # lay everything out while still hidden, then show the finished window at once
+        self.root.deiconify()
+        self.root.lift()
         self.root.mainloop()
 
 

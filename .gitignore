@@ -1,5 +1,7 @@
 # Private user credentials and session data
 config.json
+config.json.tmp
+config.json.corrupt-*
 session_cookies.json
 *.session
 

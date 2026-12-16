@@ -1,6 +1,7 @@
 import json
+import re
 import requests
-from typing import Tuple, Optional
+from typing import List, Tuple, Optional
 from core.config import AiConfig
 
 
@@ -40,7 +41,30 @@ class AiService:
         )
 
         active_sp = override_prompt or config.get_system_prompt(prompt_name)
-        return AiService._call_provider(config, user_content, timeout=120, system_prompt=active_sp)
+        ok, res = AiService._call_provider(config, user_content, timeout=120, system_prompt=active_sp)
+        if ok:
+            problem = AiService.answer_problem(res)
+            if problem:
+                return False, f"The AI produced an unusable answer ({problem}). Try another model."
+        return ok, res
+
+    @staticmethod
+    def answer_problem(text: str) -> str:
+        """Why a generated answer must not be sent (empty / looping / far too long), or '' when it looks usable."""
+        t = (text or "").strip()
+        if not t:
+            return "empty"
+        if len(t) > 3000:
+            return "far too long for a short answer"
+        lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+        counts = {}
+        for ln in lines:
+            counts[ln] = counts.get(ln, 0) + 1
+        if any(n >= 4 and len(ln) > 8 for ln, n in counts.items()):
+            return "the same line repeats"
+        if len(lines) >= 8 and len(counts) / len(lines) < 0.5:
+            return "mostly repeated lines"
+        return ""
 
     @staticmethod
     def test_connection(config: AiConfig, prompt_name: Optional[str] = None) -> Tuple[bool, str]:
@@ -74,6 +98,35 @@ class AiService:
             clean_res = res.replace("\n", " ").strip()
             return True, f"Connection successful! Response: '{clean_res[:60]}'"
         return False, res
+
+    @staticmethod
+    def list_models(config: AiConfig, timeout: int = 20) -> Tuple[bool, "List[str] | str"]:
+        """Ask the service which models the key can use. Returns (True, sorted model ids) or (False, error text)."""
+        key = (config.api_key or "").strip()
+        if not key:
+            return False, "Enter the API key first."
+        try:
+            if (config.provider or "").lower().strip() == "gemini":
+                r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+                                 params={"key": key, "pageSize": 200}, timeout=timeout)
+                if r.status_code != 200:
+                    return False, f"HTTP {r.status_code}: {r.text[:150]}"
+                ids = [m.get("name", "").replace("models/", "") for m in r.json().get("models", [])
+                       if "generateContent" in m.get("supportedGenerationMethods", [])]
+            else:
+                base = (config.base_url or "").strip().rstrip("/") or "https://api.openai.com/v1"
+                if base.endswith("/chat/completions"):
+                    base = base[:-len("/chat/completions")]
+                r = requests.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
+                if r.status_code != 200:
+                    return False, f"HTTP {r.status_code}: {r.text[:150]}"
+                data = r.json()
+                items = data.get("data", data) if isinstance(data, dict) else data
+                ids = [str(m.get("id", "")) if isinstance(m, dict) else str(m) for m in items]
+        except Exception as e:
+            return False, f"Could not load the list: {e}"
+        ids = sorted({i for i in ids if i}, key=str.lower)
+        return (True, ids) if ids else (False, "The service returned no models.")
 
     @staticmethod
     def _call_provider(config: AiConfig, user_content: str, timeout: int = 120, system_prompt: Optional[str] = None) -> Tuple[bool, str]:
@@ -147,7 +200,7 @@ class AiService:
                         {"role": "user", "content": user_content}
                     ],
                     "temperature": 0.2,
-                    "max_tokens": 1500
+                    "max_tokens": 4096
                 }
                 budget = getattr(config, "thinking_budget", 1024)
                 if any(model_name.lower().startswith(p) for p in ("o1", "o3", "o4")):
@@ -172,8 +225,19 @@ class AiService:
                 if not choices:
                     return False, "AI returned no choices."
                 msg_obj = choices[0].get("message", {})
-                raw_text = msg_obj.get("content") or msg_obj.get("reasoning_content") or ""
-                text = str(raw_text).strip()
+                # Only `content` is the answer. `reasoning_content` is the model's private thinking: a thinking model
+                # that runs out of tokens leaves `content` empty, and showing its thoughts as the "answer" is wrong.
+                text = str(msg_obj.get("content") or "").strip()
+                text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+                if not text and choices[0].get("finish_reason") != "length":
+                    return False, "The model returned an empty answer."
+                if choices[0].get("finish_reason") == "length" or not text:
+                    return False, (
+                        f"The reply of '{model_name}' was cut off at the token limit"
+                        f"{' before any answer was written' if not text else ''}. Either it is a thinking model "
+                        "that spends the limit on reasoning, or it got stuck repeating itself. Try a non-thinking "
+                        "model (e.g. Mistral, Gemma) for answers."
+                    )
                 return True, text
 
         except requests.exceptions.Timeout:

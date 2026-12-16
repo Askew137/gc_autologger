@@ -33,11 +33,13 @@ def format_answer_message(
     answers: str,
     username: str = "",
     gccode: str = "",
-    cache_name: str = ""
+    cache_name: str = "",
+    intro: str = ""
 ) -> str:
     """
     Substitute answers into template placeholder [...] (or {answers}),
-    and replace {username}, {gccode}, {cachename}.
+    and replace {username}, {gccode}, {cachename}. `intro` (the template's opening line, same placeholders, by
+    default "Regarding GCxxxx: Name – ") is put in front of the message.
     """
     msg = template_text or "[...]"
     clean_ans = answers.strip() if answers else ""
@@ -54,7 +56,20 @@ def format_answer_message(
         msg = msg.replace("{gccode}", gccode)
     if "{cachename}" in msg:
         msg = msg.replace("{cachename}", cache_name)
-    return msg.strip()
+    msg = msg.strip()
+    if intro:
+        msg = intro.replace("{gccode}", gccode).replace("{cachename}", cache_name).replace("{username}", username) + msg
+    return msg
+
+
+def _make_logger(on_log: Optional[Callable[[str, str], None]]) -> Callable[[str, str], None]:
+    """Return a log(msg, level) function that calls on_log, or prints when there is no callback."""
+    def log(msg: str, level: str = "info") -> None:
+        if on_log:
+            on_log(msg, level)
+        else:
+            print(f"[{level.upper()}] {msg}")
+    return log
 
 
 LOG_TYPE_MAP = {
@@ -81,6 +96,139 @@ class CacheLogger:
         self.client = client
         self.safety = safety
 
+    def _record_item_eta(self, processed_times: List[float], item_start: float, remaining_items: int) -> float:
+        """Store how long the item took and estimate the remaining time (rolling average of 10 + pacing delay)."""
+        processed_times.append(time.time() - item_start)
+        recent = processed_times[-10:]
+        avg_time = sum(recent) / len(recent)
+        return remaining_items * (avg_time + (self.safety.min_delay + self.safety.max_delay) / 2)
+
+    # ------------------------------------------------------------------ answers to cache owners
+    def _answer_cache_type(self, gc_code: str, draft: Optional[Dict[str, Any]] = None) -> str:
+        """"EarthCache" / "Virtual Cache" for caches whose owner expects answers, "" for every other type."""
+        draft = draft or {}
+        type_id = draft.get("geocacheTypeId")
+        type_name = str(draft.get("geocacheTypeName", "")).lower()
+        if (type_id == 137) or ("earth" in type_name) or self.client.is_earth_cache(gc_code):
+            return "EarthCache"
+        if (type_id in [4, 11, 12]) or ("virtual" in type_name) or self.client.is_virtual_cache(gc_code):
+            return "Virtual Cache"
+        return ""
+
+    def _answers_first(self, items: List[Any], code_of: Callable[[Any], str],
+                       log: Callable[[str, str], None], draft_of: Optional[Callable[[Any], Dict[str, Any]]] = None) -> List[Any]:
+        """Stable reorder: EarthCaches / Virtual Caches (they need answers, so they take the longest) go first."""
+        log("Checking cache types: caches that need answers go first...", "info")
+        flags = [bool(self._answer_cache_type(code_of(i), draft_of(i) if draft_of else None)) for i in items]
+        first = [i for i, f in zip(items, flags) if f]
+        if first and len(first) < len(items):
+            log(f"{len(first)} cache(s) that need answers (EarthCache / Virtual Cache) are processed first.", "info")
+        return first + [i for i, f in zip(items, flags) if not f]
+
+    def _answer_owner(
+        self,
+        gc_code: str,
+        prefix: str,
+        log: Callable[[str, str], None],
+        on_ask_answer: Callable[[Dict[str, Any]], Tuple[str, str, str]],
+        answer_templates: Optional[List[AnswerTemplate]],
+        selected_template_name: str,
+        default_answer_source: str,
+        draft: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[str, str]:
+        """
+        For an EarthCache / Virtual Cache: let the user review the answers and send them to the owner through the
+        Geocaching Message Center.
+        Returns (action, error). action: "NA" (not an EarthCache / Virtual Cache), "SENT", "SKIPPED" (user chose
+        to skip the answer) or "STOP" (user cancelled). `error` is set when the answers could not be delivered;
+        callers must then NOT publish the log, so such a log never goes live without its answers.
+        """
+        draft = draft or {}
+        cache_type_name = self._answer_cache_type(gc_code, draft)
+        if not cache_type_name:
+            return "NA", ""
+
+        log(f"{prefix} Found {cache_type_name} requiring answers. Loading details...", "info")
+        page_data = self.client.get_cache_page_data(gc_code)
+
+        personal_note = (page_data.get("personal_note") or "").strip()
+        draft_log_text = (draft.get("note") or "").strip()
+
+        # Answers source: prefer the cache personal note on the web
+        if personal_note:
+            note_content = personal_note
+            extracted_ans = extract_answers_from_note(personal_note)
+        elif draft_log_text and re.search(r'(?:^|\n)\s*Pozn[aá]mk[ya]?\s*:', draft_log_text, re.IGNORECASE):
+            # Only fall back to the draft text if it explicitly contains the 'Poznámka:' marker
+            note_content = draft_log_text
+            extracted_ans = extract_answers_from_note(draft_log_text)
+        else:
+            # Plain log text (e.g. "Thanks for the cache!") is never treated as answers to the owner
+            note_content = personal_note
+            extracted_ans = ""
+
+        owner_guid = page_data.get("owner_guid", "")
+        owner_name = page_data.get("owner_name", "")
+        cache_name = page_data.get("cache_name") or draft.get("geocacheName", gc_code)
+
+        action, final_answers, chosen_tmpl_name = on_ask_answer({
+            "draft": draft,
+            "gccode": gc_code,
+            "name": cache_name,
+            "cache_type": cache_type_name,
+            "owner_guid": owner_guid,
+            "owner_name": owner_name,
+            "note": note_content,
+            "extracted_answers": extracted_ans,
+            "listing": page_data.get("listing_text", ""),
+            "default_template_name": selected_template_name,
+            "default_source": default_answer_source,
+        })
+
+        if action == "STOP" or self.safety.is_cancelled:
+            return "STOP", ""
+        if action != "SEND":
+            log(f"{prefix} ⏭️ Skipped sending answers to owner as requested.", "info")
+            return "SKIPPED", ""
+
+        tmpl_text = ""
+        tmpl_intro = ""
+        if answer_templates:
+            for tmpl in answer_templates:
+                if tmpl.name == chosen_tmpl_name:
+                    tmpl_text = tmpl.text
+                    tmpl_intro = tmpl.intro
+                    break
+            if not tmpl_text:
+                tmpl_text = answer_templates[0].text
+                tmpl_intro = answer_templates[0].intro
+        full_message = format_answer_message(
+            template_text=tmpl_text or "[...]",
+            answers=final_answers,
+            username=self.client.logged_in_username or "",
+            gccode=gc_code,
+            cache_name=cache_name,
+            intro=tmpl_intro
+        )
+
+        if not owner_guid:
+            error = "could not determine owner GUID"
+        else:
+            log(f"{prefix} ✉️ Sending answers to owner {owner_name or owner_guid}...", "info")
+            error = ""
+            conv_id = self.client.get_or_create_conversation(owner_guid)
+            if not conv_id:
+                error = f"could not establish conversation with owner {owner_name or owner_guid}"
+            else:
+                msg_ok, msg_res = self.client.send_message_center_message(conv_id, full_message)
+                if msg_ok:
+                    log(f"{prefix} ✉️ Answers successfully sent to owner {owner_name}!", "success")
+                else:
+                    error = f"failed to send message to owner: {msg_res}"
+        if error:
+            log(f"{prefix} ⚠️ Answers NOT sent ({error}).", "warning")
+        return "SENT", error
+
     def run_log(
         self,
         gc_codes: List[str],
@@ -88,13 +236,13 @@ class CacheLogger:
         date_str: str,
         log_text: str = "",
         skip_already_found: bool = True,
-        omit_virtual: bool = False,
-        omit_earth: bool = False,
-        omit_events: bool = False,
-        omit_webcam: bool = False,
-        omit_traditional: bool = False,
-        omit_other: bool = False,
-        omit_virtual_and_earth: bool = False,
+        filters: Optional[Any] = None,
+        code_dates: Optional[Dict[str, str]] = None,
+        answer_mode: str = "off",
+        answer_templates: Optional[List[AnswerTemplate]] = None,
+        selected_template_name: str = "",
+        default_answer_source: str = "note",
+        on_ask_answer: Optional[Callable[[Dict[str, Any]], Tuple[str, str, str]]] = None,
         checkpoint_manager: Optional[Any] = None,
         resume: bool = False,
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
@@ -106,6 +254,9 @@ class CacheLogger:
         :param log_type_key: 'FOUND', 'DNF', 'NOTE', 'NEEDS_OWNER_ATTENTION', 'NEEDS_REVIEWER_ATTENTION'
         :param date_str: Date string 'YYYY-MM-DD'
         :param log_text: Text content of the log
+        :param code_dates: Optional {GC code: 'YYYY-MM-DD'}; a code listed there is logged with that date instead of date_str
+        :param answer_mode: "off", "log" (answers to EarthCache / Virtual owners are sent first, then the log is made)
+                            or "only" (answers are sent, nothing is logged). Needs on_ask_answer.
         :param skip_already_found: If True and log_type is 'Found it', checks Groundspeak for duplicates
         :param checkpoint_manager: Optional RunCheckpointManager instance for crash recovery
         :param resume: If True, resumes previous incomplete run by skipping completed codes
@@ -118,14 +269,16 @@ class CacheLogger:
         failed_count = 0
         failed_items: List[Dict[str, str]] = []
 
+        answering = answer_mode in ("log", "only") and on_ask_answer is not None
+        answers_only = answering and answer_mode == "only"
+        answers_sent = 0
+        if answers_only:
+            skip_already_found = False      # already found caches may still need their answers sent
+
         log_type_id = LOG_TYPE_MAP.get(log_type_key, 2)
         display_type = LOG_TYPE_NAMES.get(log_type_key, log_type_key)
 
-        def log(msg: str, level: str = "info"):
-            if on_log:
-                on_log(msg, level)
-            else:
-                print(f"[{level.upper()}] {msg}")
+        log = _make_logger(on_log)
 
         # Checkpoint initialization
         completed_codes: Set[str] = set()
@@ -136,12 +289,14 @@ class CacheLogger:
                     completed_codes = set(state.completed_gccodes)
                     log(f"Resuming run from checkpoint: {len(completed_codes)}/{total} already finished.", "info")
             else:
-                checkpoint_manager.start_logging_run(log_type_key, date_str, log_text, clean_codes)
+                checkpoint_manager.start_logging_run(log_type_key, date_str, log_text, clean_codes, code_dates=code_dates)
 
         # Format date as ISO string (e.g. "2026-10-06T12:00:00.000Z")
+        code_dates = {k.strip().upper(): v for k, v in (code_dates or {}).items()}
         iso_date = f"{date_str}T12:00:00.000Z"
+        date_info = "the dates from the code list" if code_dates else f"date {date_str}"
 
-        log(f"Starting bulk logging: {total} caches as '{display_type}' for date {date_str}...", "info")
+        log(f"Starting bulk logging: {total} caches as '{display_type}' for {date_info}...", "info")
 
         if not self.client.ensure_valid_session():
             log("Session is invalid. Please log in first.", "error")
@@ -150,6 +305,9 @@ class CacheLogger:
         # Clear cached details to ensure fresh found status from Geocaching.com
         if hasattr(self.client, "clear_cache_details"):
             self.client.clear_cache_details()
+
+        if answering and answer_mode == "log":
+            clean_codes = self._answers_first(clean_codes, lambda c: c, log)
 
         start_time = time.time()
 
@@ -178,7 +336,7 @@ class CacheLogger:
 
         # Case 1: All caches are already found
         if already_found_count > 0 and len(to_process_codes) == 0:
-            log(f"⏭️ All {total} cache(s) already found on {date_str} (skipped duplicates). Nothing to log.", "info")
+            log(f"⏭️ All {total} cache(s) already found (skipped duplicates). Nothing to log.", "info")
             if on_progress:
                 on_progress(total, total, 100.0, 0.0, "")
             total_elapsed = time.time() - start_time
@@ -222,24 +380,7 @@ class CacheLogger:
                 continue
 
             # Check cache type filtering
-            should_filter = (
-                omit_virtual
-                or omit_earth
-                or omit_events
-                or omit_webcam
-                or omit_traditional
-                or omit_other
-                or omit_virtual_and_earth
-            )
-            if should_filter and self.client.is_cache_filtered(
-                clean_code,
-                omit_virtual=omit_virtual or omit_virtual_and_earth,
-                omit_earth=omit_earth or omit_virtual_and_earth,
-                omit_events=omit_events,
-                omit_webcam=omit_webcam,
-                omit_traditional=omit_traditional,
-                omit_other=omit_other
-            ):
+            if filters is not None and filters.has_any_enabled and self.client.is_cache_filtered(clean_code, filters):
                 skipped_filter_count += 1
                 log(f"{prefix} ⏭️ Skipped: Cache type filtered out", "info")
                 if checkpoint_manager:
@@ -250,9 +391,43 @@ class CacheLogger:
                     on_progress(idx, total, percent, None, clean_code)
                 continue
 
-            success, message = self.client.create_log(clean_code, log_type_id, iso_date, log_text)
+            # Answers for the owner of an EarthCache / Virtual Cache (before the log, so it never goes live without them)
+            answered_only = False
+            answer_error = ""
+            action = "NA"
+            if answering:
+                action, answer_error = self._answer_owner(
+                    clean_code, prefix, log, on_ask_answer, answer_templates, selected_template_name,
+                    default_answer_source)
+                if action == "STOP":
+                    log(f"{prefix} Cancelled by user during answer review.", "warning")
+                    break
+                if action == "NA" and answers_only:
+                    skipped_filter_count += 1
+                    log(f"{prefix} ⏭️ Skipped: not an EarthCache / Virtual Cache (nothing to answer)", "info")
+                    if checkpoint_manager:
+                        checkpoint_manager.record_log_item(clean_code, success=True, reason="No answer needed")
+                    percent = (idx / total) * 100
+                    if on_progress:
+                        on_progress(idx, total, percent, None, clean_code)
+                    continue
+                answered_only = answers_only
 
-            if success:
+            cache_iso = f"{code_dates[clean_code]}T12:00:00.000Z" if clean_code in code_dates else iso_date
+            if answer_error:
+                success, message = False, f"Log not created, answer to owner not sent: {answer_error}"
+            elif answered_only:
+                success, message = True, "answers sent"
+            else:
+                success, message = self.client.create_log(clean_code, log_type_id, cache_iso, log_text)
+
+            if success and answered_only:
+                answers_sent += 1 if action == "SENT" else 0
+                log(f"{prefix} ✅ Answers handled (log not created, as requested)", "success")
+                if checkpoint_manager:
+                    checkpoint_manager.record_log_item(clean_code, success=True)
+                    checkpoint_manager.append_logging_log(f"{clean_code} - Answers sent")
+            elif success:
                 logged_count += 1
                 log(f"{prefix} ✅ Logged as {display_type}", "success")
                 if checkpoint_manager:
@@ -266,11 +441,7 @@ class CacheLogger:
                     checkpoint_manager.record_log_item(clean_code, success=False, reason=message)
                     checkpoint_manager.append_logging_log(f"{clean_code} - Failed: {message}")
 
-            elapsed_item = time.time() - item_start
-            processed_times.append(elapsed_item)
-            avg_time = sum(processed_times[-10:]) / len(processed_times[-10:])
-            remaining_items = len(to_process_codes) - idx_rel
-            eta = remaining_items * (avg_time + ((self.safety.min_delay + self.safety.max_delay) / 2))
+            eta = self._record_item_eta(processed_times, item_start, len(to_process_codes) - idx_rel)
 
             percent = (idx / total) * 100
             if on_progress:
@@ -289,12 +460,13 @@ class CacheLogger:
                 checkpoint_manager.finish_logging_run("completed")
 
         total_skipped = already_found_count + skipped_filter_count
-        success_count = logged_count + total_skipped
+        success_count = logged_count + total_skipped + answers_sent
         is_cancelled = self.safety.is_cancelled
         summary = {
             "total": total,
             "success": success_count,
             "logged": logged_count,
+            "answers_sent": answers_sent,
             "skipped": total_skipped,
             "failed": failed_count,
             "failed_items": failed_items,
@@ -317,6 +489,13 @@ class CacheLogger:
         keep_original_text: bool = False,
         keep_original_type: bool = False,
         keep_original_date: bool = False,
+        filters: Optional[Any] = None,
+        code_dates: Optional[Dict[str, str]] = None,
+        answer_mode: str = "off",
+        answer_templates: Optional[List[AnswerTemplate]] = None,
+        selected_template_name: str = "",
+        default_answer_source: str = "note",
+        on_ask_answer: Optional[Callable[[Dict[str, Any]], Tuple[str, str, str]]] = None,
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
         on_log: Optional[Callable[[str, str], None]] = None
     ) -> Dict[str, Any]:
@@ -329,18 +508,22 @@ class CacheLogger:
         success_count = 0
         failed_count = 0
         failed_items: List[Dict[str, str]] = []
+        skipped_filter_count = 0
+        answering = answer_mode in ("log", "only") and on_ask_answer is not None
+        answers_only = answering and answer_mode == "only"
+        answers_sent = 0
 
-        def log(msg: str, level: str = "info"):
-            if on_log:
-                on_log(msg, level)
-            else:
-                print(f"[{level.upper()}] {msg}")
+        code_dates = {k.strip().upper(): v for k, v in (code_dates or {}).items()}
+        log = _make_logger(on_log)
 
         log(f"Starting bulk edit for {total} cache log(s)...", "info")
 
         if not self.client.ensure_valid_session():
             log("Session is invalid. Please log in first.", "error")
             return {"total": total, "success": 0, "failed": total, "failed_items": []}
+
+        if answering and answer_mode == "log":
+            gc_codes = self._answers_first(list(gc_codes), lambda c: c.strip().upper(), log)
 
         start_time = time.time()
         processed_times: List[float] = []
@@ -353,6 +536,47 @@ class CacheLogger:
             item_start = time.time()
             clean_code = gc_code.strip().upper()
             prefix = f"[{idx}/{total}] {clean_code}"
+
+            # Cache type filter (same icons as for logging): leave caches of skipped types untouched
+            if filters is not None and filters.has_any_enabled and self.client.is_cache_filtered(clean_code, filters):
+                skipped_filter_count += 1
+                log(f"{prefix} ⏭️ Skipped: Cache type filtered out", "info")
+                percent = (idx / total) * 100
+                if on_progress:
+                    on_progress(idx, total, percent, None, clean_code)
+                continue
+
+            # Answers for the owner of an EarthCache / Virtual Cache (before the edit)
+            if answering:
+                action, answer_error = self._answer_owner(
+                    clean_code, prefix, log, on_ask_answer, answer_templates, selected_template_name,
+                    default_answer_source)
+                if action == "STOP":
+                    log(f"{prefix} Cancelled by user during answer review.", "warning")
+                    break
+                if answer_error or (answers_only and action != "NA"):
+                    if answer_error:
+                        failed_count += 1
+                        failed_items.append({"gccode": clean_code, "reason": f"Answer to owner not sent: {answer_error}"})
+                        log(f"{prefix} ❌ Log not edited, answer to owner not sent.", "error")
+                    else:
+                        answers_sent += 1 if action == "SENT" else 0
+                        success_count += 1
+                        log(f"{prefix} ✅ Answers handled (log not edited, as requested)", "success")
+                    eta = self._record_item_eta(processed_times, item_start, total - idx)
+                    percent = (idx / total) * 100
+                    if on_progress:
+                        on_progress(idx, total, percent, eta, clean_code)
+                    if idx < total and not self.safety.wait_before_next(idx, total, log_callback=lambda m: log(m, "info")):
+                        break
+                    continue
+                if answers_only:      # not an EarthCache / Virtual Cache: nothing to answer, nothing to edit
+                    skipped_filter_count += 1
+                    log(f"{prefix} ⏭️ Skipped: not an EarthCache / Virtual Cache (nothing to answer)", "info")
+                    percent = (idx / total) * 100
+                    if on_progress:
+                        on_progress(idx, total, percent, None, clean_code)
+                    continue
 
             user_logs = self.client.get_user_logs_for_cache(clean_code)
             if not user_logs:
@@ -383,7 +607,9 @@ class CacheLogger:
                 final_type_id = LOG_TYPE_MAP.get(log_type_key, target_log["log_type_id"])
 
             # Determine date
-            if keep_original_date or not date_str:
+            if clean_code in code_dates:
+                final_iso = f"{code_dates[clean_code]}T12:00:00.000Z"
+            elif keep_original_date or not date_str:
                 final_iso = target_log["iso_date"] or f"{datetime.now().strftime('%Y-%m-%d')}T12:00:00.000Z"
             else:
                 final_iso = f"{date_str}T12:00:00.000Z"
@@ -397,11 +623,7 @@ class CacheLogger:
                 failed_items.append({"gccode": clean_code, "reason": message})
                 log(f"{prefix} ❌ Edit failed: {message}", "error")
 
-            elapsed_item = time.time() - item_start
-            processed_times.append(elapsed_item)
-            avg_time = sum(processed_times[-10:]) / len(processed_times[-10:])
-            remaining_items = total - idx
-            eta = remaining_items * (avg_time + ((self.safety.min_delay + self.safety.max_delay) / 2))
+            eta = self._record_item_eta(processed_times, item_start, total - idx)
 
             percent = (idx / total) * 100
             if on_progress:
@@ -417,18 +639,21 @@ class CacheLogger:
             "success": success_count,
             "failed": failed_count,
             "failed_items": failed_items,
+            "skipped": skipped_filter_count,
+            "answers_sent": answers_sent,
             "cancelled": self.safety.is_cancelled,
             "elapsed_seconds": total_elapsed
         }
         if self.safety.is_cancelled:
             log(f"Bulk edit stopped by user! Success: {success_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "warning")
         else:
-            log(f"Bulk edit complete! Success: {success_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
+            log(f"Bulk edit complete! Success: {success_count} | Skipped: {skipped_filter_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
         return summary
 
     def run_delete_log(
         self,
         gc_codes: List[str],
+        filters: Optional[Any] = None,
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
         on_log: Optional[Callable[[str, str], None]] = None
     ) -> Dict[str, Any]:
@@ -440,12 +665,9 @@ class CacheLogger:
         success_count = 0
         failed_count = 0
         failed_items: List[Dict[str, str]] = []
+        skipped_filter_count = 0
 
-        def log(msg: str, level: str = "info"):
-            if on_log:
-                on_log(msg, level)
-            else:
-                print(f"[{level.upper()}] {msg}")
+        log = _make_logger(on_log)
 
         log(f"Starting bulk delete for {total} cache log(s)...", "info")
 
@@ -464,6 +686,15 @@ class CacheLogger:
             item_start = time.time()
             clean_code = gc_code.strip().upper()
             prefix = f"[{idx}/{total}] {clean_code}"
+
+            # Cache type filter (same icons as for logging): leave caches of skipped types untouched
+            if filters is not None and filters.has_any_enabled and self.client.is_cache_filtered(clean_code, filters):
+                skipped_filter_count += 1
+                log(f"{prefix} ⏭️ Skipped: Cache type filtered out", "info")
+                percent = (idx / total) * 100
+                if on_progress:
+                    on_progress(idx, total, percent, None, clean_code)
+                continue
 
             user_logs = self.client.get_user_logs_for_cache(clean_code)
             if not user_logs:
@@ -491,11 +722,7 @@ class CacheLogger:
             else:
                 failed_count += 1
 
-            elapsed_item = time.time() - item_start
-            processed_times.append(elapsed_item)
-            avg_time = sum(processed_times[-10:]) / len(processed_times[-10:])
-            remaining_items = total - idx
-            eta = remaining_items * (avg_time + ((self.safety.min_delay + self.safety.max_delay) / 2))
+            eta = self._record_item_eta(processed_times, item_start, total - idx)
 
             percent = (idx / total) * 100
             if on_progress:
@@ -511,13 +738,14 @@ class CacheLogger:
             "success": success_count,
             "failed": failed_count,
             "failed_items": failed_items,
+            "skipped": skipped_filter_count,
             "cancelled": self.safety.is_cancelled,
             "elapsed_seconds": total_elapsed
         }
         if self.safety.is_cancelled:
             log(f"Bulk delete stopped by user! Success: {success_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "warning")
         else:
-            log(f"Bulk delete complete! Success: {success_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
+            log(f"Bulk delete complete! Success: {success_count} | Skipped: {skipped_filter_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
         return summary
 
     def run_ignore(
@@ -535,11 +763,7 @@ class CacheLogger:
         failed_count = 0
         failed_items: List[Dict[str, str]] = []
 
-        def log(msg: str, level: str = "info"):
-            if on_log:
-                on_log(msg, level)
-            else:
-                print(f"[{level.upper()}] {msg}")
+        log = _make_logger(on_log)
 
         log(f"Starting Ignore list addition for {total} caches...", "info")
 
@@ -624,11 +848,7 @@ class CacheLogger:
         failed_count = 0
         failed_items: List[Dict[str, str]] = []
 
-        def log(msg: str, level: str = "info"):
-            if on_log:
-                on_log(msg, level)
-            else:
-                print(f"[{level.upper()}] {msg}")
+        log = _make_logger(on_log)
 
         log(f"Starting Ignore list removal (un-ignore) for {total} caches...", "info")
 
@@ -698,23 +918,49 @@ class CacheLogger:
         selected_template_name: str = "",
         ai_config: Optional[AiConfig] = None,
         default_answer_source: str = "note",
-        on_ask_answer: Optional[Callable[[Dict[str, Any]], Tuple[str, str, str]]] = None
+        on_ask_answer: Optional[Callable[[Dict[str, Any]], Tuple[str, str, str]]] = None,
+        answer_mode: str = "off",
+        filters: Optional[Any] = None,
+        log_type_key: Optional[str] = None,
+        date_str: Optional[str] = None,
+        log_text: Optional[str] = None,
+        keep_original_text: bool = True,
+        keep_original_type: bool = True,
+        keep_original_date: bool = True,
     ) -> Dict[str, Any]:
         """
         Fetch all pending log drafts (concepts) from the user's account and promote them
         to published geocache logs one by one with anti-detection pacing.
-        If send_answers is enabled, EarthCache and Virtual Cache concepts pause for user review
-        and send answers via Geocaching Message Center.
+
+        answer_mode: "off", "log" (EarthCache / Virtual Cache drafts pause for answer review, the answers are sent
+        to the owner through the Message Center and then the draft is published) or "only" (answers are sent, drafts
+        stay unpublished). `send_answers=True` is the old spelling of "log".
+
+        A draft keeps its own type, date and text unless the keep_original_* flag is off and a value is given: the
+        draft is then published and the new values are applied to the published log, exactly like Edit logs.
         """
         self.safety.reset()
+        if send_answers and answer_mode == "off":
+            answer_mode = "log"
+        answering = answer_mode in ("log", "only") and on_ask_answer is not None
+        answers_only = answering and answer_mode == "only"
+
+        _log = _make_logger(on_log)
 
         def log(msg: str, level: str = "info"):
             if checkpoint_manager:
                 checkpoint_manager.append_log(msg)
-            if on_log:
-                on_log(msg, level)
-            else:
-                print(f"[{level.upper()}] {msg}")
+            _log(msg, level)
+
+        # What (if anything) is changed on the published log
+        text_is_keep = (
+            keep_original_text or not log_text
+            or log_text.startswith("[Ponechat") or log_text.startswith("[Keep")
+        )
+        change_text = not text_is_keep
+        change_type = not (keep_original_type or not log_type_key or log_type_key == "KEEP_ORIGINAL")
+        change_date = not (keep_original_date or not date_str)
+        has_overrides = change_text or change_type or change_date
 
         log("Fetching pending concepts from your Geocaching.com account...", "info")
         ok, drafts, err_msg = self.client.get_log_drafts()
@@ -728,10 +974,14 @@ class CacheLogger:
             return {"total": 0, "success": 0, "failed": 0, "failed_items": [], "cancelled": False, "elapsed_seconds": 0.0}
 
         log(f"Found {total} concept(s) waiting to be sent. Starting submission...", "info")
+        if answering and answer_mode == "log":
+            drafts = self._answers_first(drafts, lambda d: d.get("geocacheCode", ""), log, draft_of=lambda d: d)
 
         start_time = time.time()
         success_count = 0
         failed_count = 0
+        skipped_count = 0
+        answers_sent = 0
         failed_items: List[Dict[str, str]] = []
         processed_times: List[float] = []
 
@@ -748,114 +998,69 @@ class CacheLogger:
             date_display = date_raw[:10] if date_raw else ""
             prefix = f"[{idx}/{total}] {gc_code} ({ref_code})"
 
-            # Check if this cache is an EarthCache or Virtual Cache requiring answers
-            type_id = draft.get("geocacheTypeId")
-            type_name = str(draft.get("geocacheTypeName", "")).lower()
-            is_earth = (type_id == 137) or ("earth" in type_name) or self.client.is_earth_cache(gc_code)
-            is_virtual = (type_id in [4, 11, 12]) or ("virtual" in type_name) or self.client.is_virtual_cache(gc_code)
+            # Cache type filter (same icons as everywhere else): drafts of switched-off types stay untouched
+            if filters is not None and filters.has_any_enabled and self.client.is_cache_filtered(gc_code, filters):
+                skipped_count += 1
+                log(f"{prefix} ⏭️ Skipped: Cache type filtered out", "info")
+                percent = (idx / total) * 100
+                if on_progress:
+                    on_progress(idx, total, percent, None, gc_code)
+                continue
 
-            if send_answers and (is_earth or is_virtual) and on_ask_answer:
-                cache_type_name = "EarthCache" if is_earth else "Virtual Cache"
-                log(f"{prefix} Found {cache_type_name} requiring answers. Loading details...", "info")
-                page_data = self.client.get_cache_page_data(gc_code)
-
-                personal_note = (page_data.get("personal_note") or "").strip()
-                draft_log_text = (draft.get("note") or "").strip()
-
-                # Determine answers source: prefer cache personal note on web
-                if personal_note:
-                    note_content = personal_note
-                    extracted_ans = extract_answers_from_note(personal_note)
-                elif draft_log_text and re.search(r'(?:^|\n)\s*Pozn[aá]mk[ya]?\s*:', draft_log_text, re.IGNORECASE):
-                    # Only fallback to draft text if it explicitly contains the 'Poznámka:' marker
-                    note_content = draft_log_text
-                    extracted_ans = extract_answers_from_note(draft_log_text)
-                else:
-                    # Do not treat plain log text (e.g. "Díky za keš!") as answers to the owner
-                    note_content = personal_note
-                    extracted_ans = ""
-
-                owner_guid = page_data.get("owner_guid", "")
-                owner_name = page_data.get("owner_name", "")
-                listing_text = page_data.get("listing_text", "")
-                cache_name = page_data.get("cache_name") or draft.get("geocacheName", gc_code)
-
-                ask_payload = {
-                    "draft": draft,
-                    "gccode": gc_code,
-                    "name": cache_name,
-                    "cache_type": cache_type_name,
-                    "owner_guid": owner_guid,
-                    "owner_name": owner_name,
-                    "note": note_content,
-                    "extracted_answers": extracted_ans,
-                    "listing": listing_text,
-                    "default_template_name": selected_template_name,
-                    "default_source": default_answer_source
-                }
-
-                action, final_answers, chosen_tmpl_name = on_ask_answer(ask_payload)
-
-                if action == "STOP" or self.safety.is_cancelled:
+            # Set when the owner could not be reached: the draft is then NOT published, so an
+            # EarthCache / Virtual log never goes live without its answers having been sent.
+            answer_error = ""
+            action = "NA"
+            if answering:
+                action, answer_error = self._answer_owner(
+                    gc_code, prefix, log, on_ask_answer, answer_templates, selected_template_name,
+                    default_answer_source, draft=draft)
+                if action == "STOP":
                     log(f"{prefix} Submission cancelled by user during answer review.", "warning")
                     break
+                if answers_only and action == "NA":
+                    skipped_count += 1
+                    log(f"{prefix} ⏭️ Skipped: not an EarthCache / Virtual Cache (nothing to answer)", "info")
+                    percent = (idx / total) * 100
+                    if on_progress:
+                        on_progress(idx, total, percent, None, gc_code)
+                    continue
+                if answer_error:
+                    log(f"{prefix} ⚠️ Draft stays unpublished.", "warning")
 
-                if action == "SEND":
-                    # Locate template text
-                    tmpl_text = ""
-                    if answer_templates:
-                        for tmpl in answer_templates:
-                            if tmpl.name == chosen_tmpl_name:
-                                tmpl_text = tmpl.text
-                                break
-                        if not tmpl_text and answer_templates:
-                            tmpl_text = answer_templates[0].text
-                    if not tmpl_text:
-                        tmpl_text = "[...]"
+            if answer_error:
+                succ, msg = False, f"Draft not published, answer to owner not sent: {answer_error}"
+            elif answers_only:
+                succ, msg = True, "answers only"
+            else:
+                succ, msg = self.client.promote_log_draft(ref_code)
 
-                    full_message = format_answer_message(
-                        template_text=tmpl_text,
-                        answers=final_answers,
-                        username=self.client.logged_in_username or "",
-                        gccode=gc_code,
-                        cache_name=cache_name
-                    )
-
-                    if owner_guid:
-                        log(f"{prefix} ✉️ Sending answers to owner {owner_name or owner_guid}...", "info")
-                        conv_id = self.client.get_or_create_conversation(owner_guid)
-                        if conv_id:
-                            msg_ok, msg_res = self.client.send_message_center_message(conv_id, full_message)
-                            if msg_ok:
-                                log(f"{prefix} ✉️ Answers successfully sent to owner {owner_name}!", "success")
-                            else:
-                                log(f"{prefix} ⚠️ Failed to send message to owner: {msg_res}", "warning")
-                        else:
-                            log(f"{prefix} ⚠️ Could not establish conversation with owner {owner_name}.", "warning")
-                    else:
-                        log(f"{prefix} ⚠️ Could not determine owner GUID for sending answers.", "warning")
-
-                elif action == "SKIP":
-                    log(f"{prefix} ⏭️ Skipped sending answers to owner as requested.", "info")
-
-            # Promote draft to live log
-            succ, msg = self.client.promote_log_draft(ref_code)
-
-            if succ:
+            if succ and answers_only:
+                success_count += 1
+                answers_sent += 1 if action == "SENT" else 0
+                log(f"{prefix} ✅ Answers handled (draft left unpublished, as requested)", "success")
+            elif succ:
                 success_count += 1
                 date_suffix = f" on {date_display}" if date_display else ""
                 log(f"{prefix} ✅ Concept submitted as {log_type}{date_suffix}", "success")
+                if msg.startswith("Published, but"):
+                    log(f"{prefix} ⚠️ {msg}", "warning")
+                if has_overrides:
+                    ok_edit, edit_msg = self._edit_published_log(
+                        gc_code, change_type, log_type_key, change_date, date_str, change_text, log_text)
+                    if ok_edit:
+                        log(f"{prefix} ✏️ Applied the new log type / date / text", "success")
+                    else:
+                        failed_count += 1
+                        failed_items.append({"gccode": gc_code, "reason": f"Published, but the changes were not applied: {edit_msg}"})
+                        log(f"{prefix} ⚠️ Published, but the changes were not applied: {edit_msg}", "warning")
             else:
                 failed_count += 1
                 failed_items.append({"gccode": gc_code, "reason": msg})
                 log(f"{prefix} ❌ Failed to submit concept: {msg}", "error")
 
             # Progress & ETA calculation
-            elapsed_item = time.time() - item_start
-            processed_times.append(elapsed_item)
-            avg_time = sum(processed_times[-10:]) / len(processed_times[-10:])
-            remaining_items = total - idx
-            eta = remaining_items * (avg_time + ((self.safety.min_delay + self.safety.max_delay) / 2))
+            eta = self._record_item_eta(processed_times, item_start, total - idx)
 
             percent = (idx / total) * 100
             if on_progress:
@@ -872,15 +1077,37 @@ class CacheLogger:
             "total": total,
             "success": success_count,
             "failed": failed_count,
+            "skipped": skipped_count,
+            "answers_sent": answers_sent,
             "failed_items": failed_items,
             "cancelled": is_cancelled,
             "elapsed_seconds": total_elapsed
         }
 
         if is_cancelled:
-            log(f"Concepts submission stopped by user! Submitted: {success_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "warning")
+            log(f"Concepts submission stopped by user! Submitted: {success_count} | Skipped: {skipped_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "warning")
         else:
-            log(f"Concepts submission complete! Submitted: {success_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
+            log(f"Concepts submission complete! Submitted: {success_count} | Skipped: {skipped_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
 
         return summary
 
+    def _edit_published_log(
+        self,
+        gc_code: str,
+        change_type: bool,
+        log_type_key: Optional[str],
+        change_date: bool,
+        date_str: Optional[str],
+        change_text: bool,
+        log_text: Optional[str],
+    ) -> Tuple[bool, str]:
+        """Apply new type / date / text to the user's newest log on a cache (used right after a draft was published)."""
+        user_logs = self.client.get_user_logs_for_cache(gc_code)
+        if not user_logs:
+            return False, "published log not found"
+        target = user_logs[0]
+        type_id = LOG_TYPE_MAP.get(log_type_key, target["log_type_id"]) if change_type else target["log_type_id"]
+        iso = f"{date_str}T12:00:00.000Z" if change_date else (
+            target["iso_date"] or f"{datetime.now().strftime('%Y-%m-%d')}T12:00:00.000Z")
+        text = log_text if change_text else target["text"]
+        return self.client.update_log(target["log_code"], gc_code, type_id, iso, text)

@@ -8,7 +8,8 @@ Provides progress reporting, live ETA calculation, and safety pacing.
 
 import time
 from typing import List, Callable, Optional, Dict, Any
-from core.gpx_parser import WaypointItem, is_virtual_or_earth, is_cache_filtered, filter_geodeep_note
+from core.cache_types import classify
+from core.gpx_parser import WaypointItem, filter_geodeep_note
 from core.client import GeocachingClient
 from core.safety import SafetyManager
 from core.checkpoint import RunCheckpointManager
@@ -42,13 +43,7 @@ class CoordinateUploader:
         on_log: Optional[Callable[[str, str], None]] = None,
         source_file_path: str = "",
         resume: bool = False,
-        omit_virtual: bool = False,
-        omit_earth: bool = False,
-        omit_events: bool = False,
-        omit_webcam: bool = False,
-        omit_traditional: bool = False,
-        omit_other: bool = False,
-        omit_virtual_and_earth: bool = False,
+        filters: Optional[Any] = None,
         geodeep_config: Optional[Any] = None
     ) -> Dict[str, Any]:
         """
@@ -148,43 +143,12 @@ class CoordinateUploader:
                     on_progress(idx, total, percent, None, item)
                 continue
 
-            # Granular cache type filter
-            should_filter = (
-                omit_virtual
-                or omit_earth
-                or omit_events
-                or omit_webcam
-                or omit_traditional
-                or omit_other
-                or omit_virtual_and_earth
-            )
-            if should_filter:
-                ov = omit_virtual or omit_virtual_and_earth
-                oe = omit_earth or omit_virtual_and_earth
-                oev = omit_events
-                ow = omit_webcam or omit_virtual_and_earth
-                ot = omit_traditional
-                o_oth = omit_other
-                if item.cache_type:
-                    is_filtered = is_cache_filtered(
-                        item.cache_type,
-                        omit_virtual=ov,
-                        omit_earth=oe,
-                        omit_events=oev,
-                        omit_webcam=ow,
-                        omit_traditional=ot,
-                        omit_other=o_oth
-                    )
+            # Cache type filter: use the type from the file when it is a known one, otherwise ask the web
+            if filters is not None and filters.has_any_enabled:
+                if classify(item.cache_type) is not None:
+                    is_filtered = filters.is_excluded(item.cache_type)
                 else:
-                    is_filtered = self.client.is_cache_filtered(
-                        item.gccode,
-                        omit_virtual=ov,
-                        omit_earth=oe,
-                        omit_events=oev,
-                        omit_webcam=ow,
-                        omit_traditional=ot,
-                        omit_other=o_oth
-                    )
+                    is_filtered = self.client.is_cache_filtered(item.gccode, filters)
 
                 if is_filtered:
                     log(f"{prefix} ⏭️ Skipped: Cache type filtered out.", "info")

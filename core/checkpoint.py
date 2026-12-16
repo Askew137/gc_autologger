@@ -38,6 +38,7 @@ class LoggingRunState:
     started_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     status: str = "in_progress"  # in_progress, completed, cancelled
+    code_dates: Dict[str, str] = field(default_factory=dict)   # per-code log date (list with [DD-MM-YYYY] headers)
 
 
 class RunCheckpointManager:
@@ -212,7 +213,8 @@ class RunCheckpointManager:
                 failed_items=data.get("failed_items", []),
                 started_at=data.get("started_at", 0.0),
                 updated_at=data.get("updated_at", 0.0),
-                status=data.get("status", "in_progress")
+                status=data.get("status", "in_progress"),
+                code_dates=data.get("code_dates", {}) or {}
             )
         except Exception:
             return None
@@ -223,7 +225,8 @@ class RunCheckpointManager:
         date_str: str,
         log_text: str,
         all_gccodes: List[str],
-        existing_completed: Optional[List[str]] = None
+        existing_completed: Optional[List[str]] = None,
+        code_dates: Optional[Dict[str, str]] = None
     ) -> LoggingRunState:
         """Initialize a new bulk logging run or resume an existing one."""
         run_id = f"log_{int(time.time())}"
@@ -238,7 +241,8 @@ class RunCheckpointManager:
             completed_gccodes=completed,
             started_at=time.time(),
             updated_at=time.time(),
-            status="in_progress"
+            status="in_progress",
+            code_dates=dict(code_dates or {})
         )
         self._save_logging_state(state)
         if not existing_completed:

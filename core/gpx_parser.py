@@ -9,7 +9,8 @@ import re
 import html
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from typing import List, Optional, Dict, Any
+from datetime import datetime
+from typing import List, Optional, Dict, Any, Tuple
 
 
 @dataclass
@@ -126,97 +127,6 @@ def _strip_namespaces(root: ET.Element) -> None:
     for elem in root.iter():
         if '}' in elem.tag:
             elem.tag = elem.tag.split('}', 1)[1]
-
-
-def is_virtual_cache(cache_type: Any) -> bool:
-    """Check if cache type represents a Virtual or Locationless cache (accepts name or ID)."""
-    if cache_type is None:
-        return False
-    if isinstance(cache_type, int) or (isinstance(cache_type, str) and cache_type.isdigit()):
-        return int(cache_type) in (4, 12)
-    low = str(cache_type).strip().lower()
-    return "virtual" in low or "locationless" in low
-
-
-def is_earth_cache(cache_type: Any) -> bool:
-    """Check if cache type represents an EarthCache (accepts name or ID)."""
-    if cache_type is None:
-        return False
-    if isinstance(cache_type, int) or (isinstance(cache_type, str) and cache_type.isdigit()):
-        return int(cache_type) == 137
-    low = str(cache_type).strip().lower()
-    return "earthcache" in low or "earth cache" in low
-
-
-def is_event_cache(cache_type: Any) -> bool:
-    """Check if cache type represents any kind of Event (accepts name or ID)."""
-    if cache_type is None:
-        return False
-    if isinstance(cache_type, int) or (isinstance(cache_type, str) and cache_type.isdigit()):
-        return int(cache_type) in (6, 13, 453, 7005, 3653, 3774, 4738, 1304)
-    low = str(cache_type).strip().lower()
-    event_keywords = ["event", "cito", "celebration", "block party", "gps exhibit", "gps adventure", "lost and found", "maze"]
-    return any(k in low for k in event_keywords)
-
-
-def is_webcam_cache(cache_type: Any) -> bool:
-    """Check if cache type represents a Webcam cache (accepts name or ID)."""
-    if cache_type is None:
-        return False
-    if isinstance(cache_type, int) or (isinstance(cache_type, str) and cache_type.isdigit()):
-        return int(cache_type) == 11
-    return "webcam" in str(cache_type).strip().lower()
-
-
-def is_traditional_cache(cache_type: Any) -> bool:
-    """Check if cache type represents a Traditional cache (accepts name or ID)."""
-    if cache_type is None:
-        return False
-    if isinstance(cache_type, int) or (isinstance(cache_type, str) and cache_type.isdigit()):
-        return int(cache_type) == 2
-    low = str(cache_type).strip().lower()
-    return "traditional" in low
-
-
-def is_other_cache(cache_type: Any) -> bool:
-    """Check if cache type represents other caches: Mystery, Multi, Wherigo, Letterbox (accepts name or ID)."""
-    if cache_type is None:
-        return False
-    if isinstance(cache_type, int) or (isinstance(cache_type, str) and cache_type.isdigit()):
-        return int(cache_type) in (3, 5, 8, 1858)
-    low = str(cache_type).strip().lower()
-    keywords = ["mystery", "unknown", "multi", "wherigo", "letterbox"]
-    return any(k in low for k in keywords)
-
-
-def is_cache_filtered(
-    cache_type: Any,
-    omit_virtual: bool = False,
-    omit_earth: bool = False,
-    omit_events: bool = False,
-    omit_webcam: bool = False,
-    omit_traditional: bool = False,
-    omit_other: bool = False
-) -> bool:
-    """Check if cache matches any of the active filter criteria."""
-    if cache_type is None:
-        return False
-    if (omit_virtual or omit_webcam) and (is_virtual_cache(cache_type) or is_webcam_cache(cache_type)):
-        return True
-    if omit_earth and is_earth_cache(cache_type):
-        return True
-    if omit_events and is_event_cache(cache_type):
-        return True
-    if omit_traditional and is_traditional_cache(cache_type):
-        return True
-    if omit_other and is_other_cache(cache_type):
-        return True
-    return False
-
-
-def is_virtual_or_earth(cache_type: str) -> bool:
-    """Check if a cache type string represents a Virtual, EarthCache, or Webcam cache (legacy helper)."""
-    return is_virtual_cache(cache_type) or is_earth_cache(cache_type) or is_webcam_cache(cache_type)
 
 
 def parse_gpx_file(file_path: str) -> List[WaypointItem]:
@@ -408,57 +318,67 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
     ]
 
 
+def _valid_coord(lat: float, lon: float) -> bool:
+    return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0  # also rejects NaN
+
+
 def _parse_gpx_fallback_regex(file_path: str) -> List[WaypointItem]:
-    """Fallback regex parser for malformed XML files."""
+    """
+    Fallback parser for malformed XML files (e.g. unescaped '&').
+    Works strictly per <wpt>...</wpt> block, so coordinates of one waypoint can never be
+    paired with the name of another one. Child waypoints (FN..., names not starting with GC)
+    are not matched here at all.
+    """
     items = []
     base_filename = os.path.basename(file_path)
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as f:
             content = f.read()
 
-        pattern = re.compile(
-            r'<wpt[^>]+lat=["\']([^"\']+)["\'][^>]+lon=["\']([^"\']+)["\'][^>]*>.*?<name>\s*(GC[A-Z0-9]+)\s*</name>',
-            re.DOTALL | re.IGNORECASE
-        )
-        for lat_s, lon_s, code in pattern.findall(content):
+        for attrs, body in re.findall(r'<wpt\b([^>]*)>(.*?)</wpt\s*>', content, re.DOTALL | re.IGNORECASE):
+            lat_m = re.search(r'\blat\s*=\s*["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+            lon_m = re.search(r'\blon\s*=\s*["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+            name_m = re.search(r'<name>\s*(GC[A-Z0-9]+)\s*</name>', body, re.IGNORECASE)
+            if not (lat_m and lon_m and name_m):
+                continue
             try:
-                items.append(WaypointItem(
-                    gccode=code.upper(),
-                    lat=float(lat_s),
-                    lon=float(lon_s),
-                    name=code.upper(),
-                    source_file=base_filename
-                ))
+                lat, lon = float(lat_m.group(1)), float(lon_m.group(1))
             except ValueError:
                 continue
+            if not _valid_coord(lat, lon):
+                continue
+            code = name_m.group(1).upper()
+            items.append(WaypointItem(
+                gccode=code, lat=lat, lon=lon, name=code, source_file=base_filename
+            ))
     except Exception:
         pass
     return items
 
 
 def parse_loc_file(file_path: str) -> List[WaypointItem]:
-    """Parse caches and coordinates from legacy .loc XML format."""
+    """Parse caches and coordinates from legacy .loc XML format (per <waypoint> block)."""
     items = []
     base_filename = os.path.basename(file_path)
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+        with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as f:
             content = f.read()
 
-        pattern = re.compile(
-            r'<waypoint>.*?<name\s+id=["\'](GC[A-Z0-9]+)["\'].*?<coord\s+lat=["\']([^"\']+)["\']\s+lon=["\']([^"\']+)["\']',
-            re.DOTALL | re.IGNORECASE
-        )
-        for code, lat_s, lon_s in pattern.findall(content):
+        for body in re.findall(r'<waypoint>(.*?)</waypoint>', content, re.DOTALL | re.IGNORECASE):
+            name_m = re.search(r'<name\s+id=["\'](GC[A-Z0-9]+)["\']', body, re.IGNORECASE)
+            coord_m = re.search(r'<coord\s+lat=["\']([^"\']+)["\']\s+lon=["\']([^"\']+)["\']', body, re.IGNORECASE)
+            if not (name_m and coord_m):
+                continue
             try:
-                items.append(WaypointItem(
-                    gccode=code.upper(),
-                    lat=float(lat_s),
-                    lon=float(lon_s),
-                    name=code.upper(),
-                    source_file=base_filename
-                ))
+                lat, lon = float(coord_m.group(1)), float(coord_m.group(2))
             except ValueError:
                 continue
+            if not _valid_coord(lat, lon):
+                continue
+            code = name_m.group(1).upper()
+            items.append(WaypointItem(
+                gccode=code, lat=lat, lon=lon, name=code, source_file=base_filename
+            ))
     except Exception:
         pass
     return items
@@ -498,3 +418,64 @@ def extract_gc_codes_from_string(text: str) -> List[str]:
     """Extract unique GC codes from arbitrary text (comma, space, or newline separated)."""
     found = re.findall(r"\bGC[A-Z0-9]+\b", text.upper())
     return list(dict.fromkeys(found))
+
+
+# --- Code lists with dates -------------------------------------------------------------------------------------
+# "[13-12-2026]" on its own line starts a section; the GC codes below it (until the next header) get that log date:
+#
+#     [13-12-2026]
+#     GC1ABC GC2DEF
+#
+#     [14-12-2026]
+#     GC3GHI
+_DATE_HEADER = re.compile(r"\[\s*(\d{1,4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,4})\s*\]")
+
+
+def _header_to_iso(match: "re.Match") -> Optional[str]:
+    a, b, c = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    y, m, d = (a, b, c) if a > 1000 else (c, b, a)          # YYYY-MM-DD or DD-MM-YYYY
+    try:
+        return datetime(y, m, d).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def has_date_headers(text: str) -> bool:
+    """True when the text contains at least one valid [DD-MM-YYYY] header."""
+    return any(_header_to_iso(m) for m in _DATE_HEADER.finditer(text or ""))
+
+
+def parse_dated_codes(text: str) -> Tuple[List[str], Dict[str, str]]:
+    """
+    Split a code list into (unique GC codes in order, {code: 'YYYY-MM-DD'}).
+    Codes outside any date section (before the first header) have no entry in the mapping.
+    A code listed under several dates keeps the first one.
+    """
+    codes: List[str] = []
+    dates: Dict[str, str] = {}
+    current: Optional[str] = None
+    pos = 0
+    pieces: List[Tuple[Optional[str], str]] = []
+    for m in _DATE_HEADER.finditer(text or ""):
+        iso = _header_to_iso(m)
+        if iso is None:
+            continue
+        pieces.append((current, text[pos:m.start()]))
+        current, pos = iso, m.end()
+    pieces.append((current, (text or "")[pos:]))
+    for iso, chunk in pieces:
+        for code in re.findall(r"\bGC[A-Z0-9]+\b", chunk.upper()):
+            if code not in codes:
+                codes.append(code)
+                if iso:
+                    dates[code] = iso
+    return codes, dates
+
+
+def format_dated_codes(groups: List[Tuple[str, List[str]]]) -> str:
+    """[(iso_date, [codes])] -> "[DD-MM-YYYY]\\nGC1 GC2\\n\\n[DD-MM-YYYY]\\nGC3" (sections in the given order)."""
+    blocks = []
+    for iso, codes in groups:
+        d = datetime.strptime(iso, "%Y-%m-%d").strftime("%d-%m-%Y")
+        blocks.append(f"[{d}]\n{' '.join(codes)}")
+    return "\n\n".join(blocks)

@@ -24,6 +24,17 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
+      - name: Check that the tag matches core/version.py
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path core/version.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          if ($ver -ne $tag) {
+            Write-Error "Tag '${{ github.ref_name }}' does not match __version__ '$ver' in core/version.py. Fix the version (or the tag) before releasing."
+            exit 1
+          }
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -40,6 +51,18 @@ jobs:
             --add-data "config.example.json;." `
             main.py
 
+      - name: Build Windows installer (Inno Setup)
+        id: installer
+        # a failing installer must not block the portable .exe / .zip release
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $ver = (Select-String -Path core/version.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "installer\gc_autologger.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "dist/GC_Autologger_Setup.exe")) { Write-Error "installer was not created"; exit 1 }
+
       - name: Prepare release package
         shell: pwsh
         run: |
@@ -49,13 +72,29 @@ jobs:
           Copy-Item "README.md" -Destination "release_pkg/"
           Compress-Archive -Path "release_pkg/*" -DestinationPath "GC_Autologger_Windows.zip"
 
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          # "<hash>  <file>" files; the in-app updater verifies the download against them
+          $files = @("dist/GC_Autologger.exe", "GC_Autologger_Windows.zip")
+          if (Test-Path "dist/GC_Autologger_Setup.exe") { $files += "dist/GC_Autologger_Setup.exe" }
+          foreach ($f in $files) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            $name = Split-Path $f -Leaf
+            "$h  $name" | Out-File -FilePath "$name.sha256" -Encoding ascii
+          }
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: GC_Autologger_Windows
           path: |
             dist/GC_Autologger.exe
+            dist/GC_Autologger_Setup.exe
             GC_Autologger_Windows.zip
+            GC_Autologger.exe.sha256
+            GC_Autologger_Setup.exe.sha256
+            GC_Autologger_Windows.zip.sha256
           retention-days: 30
 
       - name: Create GitHub Release
@@ -64,7 +103,11 @@ jobs:
         with:
           files: |
             dist/GC_Autologger.exe
+            dist/GC_Autologger_Setup.exe
             GC_Autologger_Windows.zip
+            GC_Autologger.exe.sha256
+            GC_Autologger_Setup.exe.sha256
+            GC_Autologger_Windows.zip.sha256
           draft: false
           prerelease: false
           generate_release_notes: true

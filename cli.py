@@ -58,6 +58,9 @@ def run_cli():
         breather_duration=config.safety.breather_duration_seconds
     )
     client = GeocachingClient()
+    client.rate_limit_handler = lambda attempt, retry_after: safety.rate_limit_wait(
+        attempt, retry_after, lambda m: print(f"[WARNING] {m}")
+    )
 
     print("Authenticating with Geocaching.com...")
     if client.is_logged_in() and client.logged_in_username == active_acc.username:
@@ -123,7 +126,7 @@ def run_cli():
             items,
             mode=upload_mode,
             on_log=lambda m, lvl: print(f"[{lvl.upper()}] {m}"),
-            omit_virtual_and_earth=config.filters.omit_virtual_earth_webcam
+            filters=config.filters
         )
         return
 
@@ -171,7 +174,7 @@ def run_cli():
             date_str=date_str,
             log_text=log_text,
             on_log=lambda m, lvl: print(f"[{lvl.upper()}] {m}"),
-            omit_virtual_and_earth=config.filters.omit_virtual_earth_webcam
+            filters=config.filters
         )
         return
 
@@ -184,7 +187,11 @@ def run_cli():
         if not t_date:
             t_date = datetime.now().strftime("%Y-%m-%d")
 
-        codes = copier.fetch_user_logged_caches(t_user, t_pwd, t_date, on_log=lambda m, lvl: print(f"[{lvl.upper()}] {m}"))
+        codes = copier.fetch_user_logged_caches(
+            t_user, t_pwd, t_date,
+            on_log=lambda m, lvl: print(f"[{lvl.upper()}] {m}"),
+            filters=config.filters
+        )
         if not codes:
             print("No caches found to copy.")
             return

@@ -14,6 +14,8 @@ import shutil
 from dataclasses import dataclass, field, asdict
 from typing import List, Dict, Optional, Any
 
+from core.cache_types import GROUP_KEYS, classify_any
+
 
 _CACHED_BASE_DIR: Optional[str] = None
 
@@ -126,45 +128,81 @@ class SafetyConfig:
     auto_relogin: bool = True
 
 
+# Old config.json versions stored six booleans; each one stands for these cache type groups
+_LEGACY_FLAG_GROUPS = {
+    "omit_traditional": ("traditional",),
+    "omit_other": ("multi", "mystery", "letterbox", "wherigo"),
+    "omit_earthcache": ("earth",),
+    "omit_events": ("events",),
+    "omit_virtual": ("virtual",),   # one group now: Virtual + Locationless + Webcam (the old GUI label said so too)
+    "omit_webcam": ("virtual",),
+}
+
+
 @dataclass
 class FilterConfig:
-    omit_virtual: bool = False
-    omit_earthcache: bool = False
-    omit_events: bool = False
-    omit_webcam: bool = False
-    omit_traditional: bool = False
-    omit_other: bool = False
+    """
+    Cache types that are SKIPPED when logging, uploading coordinates and copying a user.
+    `excluded_types` holds group keys from core.cache_types (e.g. "earth", "events").
+    An empty list means nothing is filtered (every type button is "lit" in the GUI).
+    """
+    excluded_types: List[str] = field(default_factory=list)
 
+    # -- core API --------------------------------------------------------------------------
     @property
     def has_any_enabled(self) -> bool:
-        return (
-            self.omit_virtual
-            or self.omit_earthcache
-            or self.omit_events
-            or self.omit_webcam
-            or self.omit_traditional
-            or self.omit_other
-        )
+        return bool(self.excluded_types)
 
-    @property
-    def omit_earth(self) -> bool:
-        """Alias for omit_earthcache."""
-        return self.omit_earthcache
+    def excludes_group(self, key: str) -> bool:
+        return key in self.excluded_types
 
-    @omit_earth.setter
-    def omit_earth(self, val: bool) -> None:
-        self.omit_earthcache = val
+    def set_group_excluded(self, key: str, excluded: bool) -> None:
+        current = set(self.excluded_types)
+        (current.add if excluded else current.discard)(key)
+        self.excluded_types = [k for k in GROUP_KEYS if k in current]   # canonical order, no duplicates
 
-    @property
-    def omit_virtual_earth_webcam(self) -> bool:
-        """Backwards compatibility property."""
-        return self.omit_virtual and self.omit_earthcache and self.omit_webcam
+    def set_all_excluded(self, excluded: bool) -> None:
+        self.excluded_types = list(GROUP_KEYS) if excluded else []
 
-    @omit_virtual_earth_webcam.setter
-    def omit_virtual_earth_webcam(self, val: bool) -> None:
-        self.omit_virtual = val
-        self.omit_earthcache = val
-        self.omit_webcam = val
+    def is_excluded(self, *cache_type_candidates: Any) -> bool:
+        """
+        True if the cache type (numeric id and/or name, first one that is recognised wins)
+        belongs to an excluded group. Unknown types are never filtered.
+        """
+        if not self.excluded_types:
+            return False
+        key = classify_any(*cache_type_candidates)
+        return key is not None and key in self.excluded_types
+
+    # -- persistence -----------------------------------------------------------------------
+    @classmethod
+    def from_dict(cls, raw: Dict[str, Any]) -> "FilterConfig":
+        raw = raw if isinstance(raw, dict) else {}
+        listed = raw.get("excluded_types")
+        if isinstance(listed, list):
+            keys = {("virtual" if k == "webcam" else k) for k in listed}   # "webcam" was merged into "virtual"
+            keys = {k for k in keys if k in GROUP_KEYS}
+        else:
+            # config.json written by an older version: derive from the six booleans
+            legacy = raw.get("omit_virtual_earth_webcam", raw.get("omit_virtual_and_earth", False))
+            defaults = {
+                "omit_virtual": legacy,
+                "omit_earthcache": raw.get("omit_earth", legacy),
+                "omit_webcam": legacy,
+            }
+            keys = set()
+            for flag, groups in _LEGACY_FLAG_GROUPS.items():
+                if bool(raw.get(flag, defaults.get(flag, False))):
+                    keys.update(groups)
+        return cls(excluded_types=[k for k in GROUP_KEYS if k in keys])
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Saved with the legacy booleans too, so an older app version can still read the file."""
+        excluded = set(self.excluded_types)
+        out: Dict[str, Any] = {"excluded_types": list(self.excluded_types)}
+        for flag, groups in _LEGACY_FLAG_GROUPS.items():
+            out[flag] = all(g in excluded for g in groups)
+        return out
 
 
 @dataclass
@@ -208,7 +246,8 @@ def get_default_system_prompts() -> List[SystemPromptConfig]:
                 "2. Pokud jsou odpovědi nebo nápovědy uvedeny v poznámce hráče, použij je přednostně a zformuluj je přesně.\n"
                 "3. Pokud listing ani poznámka přímo neobsahuje odpověď na terénní či historickou otázku (např. nadmořská výška, počátek těžby), použij své všeobecné geografické a historické znalosti dané lokality a doplň nejreálnější hodnotu.\n"
                 "4. Pokud je některý bod v otázkách pokyn k přiložení fotografie do logu (nikoliv otázka s odpovědí), napiš: 'Foto přiloženo k logu.'.\n"
-                "5. Neuváděj žádné úvodní ani závěrečné zdvořilostní fráze (žádné 'Ahoj', žádné 'S pozdravem'), pouze samotné číslované odpovědi."
+                "5. Neuváděj žádné úvodní ani závěrečné zdvořilostní fráze (žádné 'Ahoj', žádné 'S pozdravem'), pouze samotné číslované odpovědi.\n"
+                "6. Vždy odpověz, i když si nejsi jistý: tipni nejpravděpodobnější hodnotu a nepiš žádné vysvětlivky ani poznámky v závorkách."
             )
         ),
         SystemPromptConfig(
@@ -221,7 +260,8 @@ def get_default_system_prompts() -> List[SystemPromptConfig]:
                 "2. If answers or hints are provided in the player's note, prioritize them and formulate them accurately.\n"
                 "3. If neither the listing nor note explicitly contains the answer to a field or historical question (e.g. altitude, mining origins), use your general geographic and historical knowledge of the site to supply the most realistic value.\n"
                 "4. If an item in the questions is an instruction to attach a photo to the log (not a question to be answered), write: 'Photo attached to the log.'.\n"
-                "5. Do not include any introductory or concluding pleasantries (no 'Hello', no 'Best regards'), output only the numbered answers."
+                "5. Do not include any introductory or concluding pleasantries (no 'Hello', no 'Best regards'), output only the numbered answers.\n"
+                "6. Always answer, even if you are not sure: guess the most likely value and do not write any explanations or remarks in brackets."
             )
         ),
         SystemPromptConfig(
@@ -234,10 +274,15 @@ def get_default_system_prompts() -> List[SystemPromptConfig]:
                 "2. Falls Antworten oder Hinweise in den Notizen des Spielers vorhanden sind, verwende diese vorrangig und formuliere sie exakt.\n"
                 "3. Wenn weder Listing noch Notizen die Antwort auf eine Gelände- oder historische Frage enthalten (z. B. Höhe über dem Meeresspiegel, Beginn des Abbaus), nutze dein allgemeines geografisches und historisches Wissen über den Ort, um den realistischsten Wert einzusetzen.\n"
                 "4. Wenn ein Punkt in den Fragen eine Anweisung zum Hochladen eines Fotos ins Log ist (keine zu beantwortende Frage), schreibe: 'Foto im Log beigefügt.'.\n"
-                "5. Keine einleitenden oder abschließenden Grußformeln (kein 'Hallo', kein 'Viele Grüße'), gib ausschließlich die nummerierten Antworten aus."
+                "5. Keine einleitenden oder abschließenden Grußformeln (kein 'Hallo', kein 'Viele Grüße'), gib ausschließlich die nummerierten Antworten aus.\n"
+                "6. Antworte immer, auch wenn du dir nicht sicher bist: rate den wahrscheinlichsten Wert und schreibe keine Erklärungen oder Anmerkungen in Klammern."
             )
         )
     ]
+
+
+# The Message Center has no field for the cache; the website itself starts such a message with this text.
+DEFAULT_ANSWER_INTRO = "Regarding {gccode}: {cachename} – "
 
 
 @dataclass
@@ -245,6 +290,7 @@ class AnswerTemplate:
     name: str = ""
     text: str = ""
     ai_prompt: str = ""
+    intro: str = DEFAULT_ANSWER_INTRO        # opening of the message (the website's own wording); empty = none
 
 
 @dataclass
@@ -269,6 +315,21 @@ class AiConfig:
 
 
 @dataclass
+class AiProfile:
+    """One saved AI assistant (provider + key + model). The active one is mirrored into AppConfig.ai."""
+    name: str = "Assistant 1"
+    provider: str = "openai"          # "openai" (OpenAI-compatible: OpenAI, Groq, OpenRouter, MetaCentrum...) or "gemini"
+    api_key: str = ""
+    model: str = "gpt-4o-mini"
+    base_url: str = ""
+    thinking_budget: int = 1024
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.api_key.strip())
+
+
+@dataclass
 class AppConfig:
     accounts: List[AccountConfig] = field(default_factory=list)
     folder_path: str = ""
@@ -289,10 +350,51 @@ class AppConfig:
         )
     ])
     selected_answer_template: str = "Default"
-    send_answers: bool = False
+    send_answers: bool = False        # legacy flag, kept in sync with answer_mode != "off"
+    answer_mode: str = "off"          # "off" | "log" (send answers, then log) | "only" (just send answers)
     default_answer_source: str = "note"  # "blank", "note", "ai"
-    ai: AiConfig = field(default_factory=AiConfig)
+    ai: AiConfig = field(default_factory=AiConfig)             # the ACTIVE assistant + the shared system prompts
+    ai_features: bool = True                                   # master switch: False hides every AI function
+    ai_profiles: List[AiProfile] = field(default_factory=lambda: [AiProfile()])
+    active_ai_profile: str = ""
     updates: UpdatesConfig = field(default_factory=UpdatesConfig)
+
+    # ---- saved AI assistants -------------------------------------------------
+    def active_profile(self) -> AiProfile:
+        """The selected assistant; there is always at least one (a blank one on a first run)."""
+        if not self.ai_profiles:
+            self.ai_profiles.append(AiProfile())
+        for p in self.ai_profiles:
+            if p.name == self.active_ai_profile:
+                return p
+        self.active_ai_profile = self.ai_profiles[0].name
+        return self.ai_profiles[0]
+
+    def sync_ai_to_profile(self) -> None:
+        """Copy the working AI settings (config.ai) into the active saved assistant."""
+        p = self.active_profile()
+        p.provider, p.api_key, p.model = self.ai.provider, self.ai.api_key, self.ai.model
+        p.base_url, p.thinking_budget = self.ai.base_url, self.ai.thinking_budget
+
+    def activate_ai_profile(self, name: str) -> None:
+        """Make a saved assistant the working one (config.ai); system prompts are shared by all assistants."""
+        self.active_ai_profile = name
+        p = self.active_profile()
+        self.ai.provider, self.ai.api_key, self.ai.model = p.provider, p.api_key, p.model
+        self.ai.base_url, self.ai.thinking_budget = p.base_url, p.thinking_budget
+        self.ai.enabled = p.is_configured
+
+    def unique_ai_profile_name(self, base: str = "Assistant") -> str:
+        names = {p.name for p in self.ai_profiles}
+        n = len(self.ai_profiles) + 1
+        while f"{base} {n}" in names:
+            n += 1
+        return f"{base} {n}"
+
+    @property
+    def ai_ready(self) -> bool:
+        """True when AI is switched on and the active assistant has an API key, i.e. AI answers can be generated."""
+        return self.ai_features and bool(self.ai.api_key.strip())
 
     @property
     def auto_update(self) -> bool:
@@ -314,6 +416,7 @@ class ConfigManager:
         bundle_example = os.path.join(get_bundle_dir(), "config.example.json")
         self.example_file = bundle_example if os.path.exists(bundle_example) else os.path.join(self.config_dir, "config.example.json")
         self.config: AppConfig = AppConfig()
+        self.load_error: Optional[str] = None  # set when config.json was unreadable (GUI may show it)
         self.load()
 
     def load(self) -> AppConfig:
@@ -331,11 +434,17 @@ class ConfigManager:
 
         if os.path.exists(self.config_file):
             try:
-                with open(self.config_file, "r", encoding="utf-8") as f:
+                # utf-8-sig tolerates a BOM added by Notepad / PowerShell
+                with open(self.config_file, "r", encoding="utf-8-sig") as f:
                     data = json.load(f)
                 self.config = self._dict_to_config(data)
             except Exception as e:
-                print(f"Warning: Failed to load config.json ({e}). Using defaults.")
+                backup = self._backup_unreadable_config()
+                self.load_error = (
+                    f"config.json could not be read ({e}). Defaults are used"
+                    + (f"; the original file was saved as {os.path.basename(backup)}." if backup else ".")
+                )
+                print(f"Warning: {self.load_error}")
                 self.config = AppConfig()
         else:
             self.config = AppConfig()
@@ -345,28 +454,49 @@ class ConfigManager:
     def save(self) -> bool:
         """Save current configuration to config.json with pretty indentation."""
         try:
+            self.config.sync_ai_to_profile()
             raw_dict = {
                 "accounts": [asdict(a) for a in self.config.accounts],
                 "folder_path": self.config.folder_path,
                 "last_browse_dir": self.config.last_browse_dir,
                 "log_templates": self.config.log_templates,
                 "safety": asdict(self.config.safety),
-                "filters": asdict(self.config.filters),
+                "filters": self.config.filters.to_dict(),
                 "gui": asdict(self.config.gui),
                 "geodeep_notes": asdict(self.config.geodeep_notes),
                 "answer_templates": [asdict(t) for t in self.config.answer_templates],
                 "selected_answer_template": self.config.selected_answer_template,
-                "send_answers": self.config.send_answers,
+                "send_answers": self.config.answer_mode != "off",
+                "answer_mode": self.config.answer_mode,
                 "default_answer_source": self.config.default_answer_source,
                 "ai": asdict(self.config.ai),
+                "ai_features": self.config.ai_features,
+                "ai_profiles": [asdict(p) for p in self.config.ai_profiles],
+                "active_ai_profile": self.config.active_ai_profile,
                 "updates": asdict(self.config.updates)
             }
-            with open(self.config_file, "w", encoding="utf-8") as f:
+            # Atomic write: a crash mid-write must never leave a truncated config.json
+            tmp_file = self.config_file + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
                 json.dump(raw_dict, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.name == "posix":
+                os.chmod(tmp_file, 0o600)  # contains passwords / API key
+            os.replace(tmp_file, self.config_file)
             return True
         except Exception as e:
             print(f"Error saving config.json: {e}")
             return False
+
+    def _backup_unreadable_config(self) -> Optional[str]:
+        """Keep a copy of a config.json that failed to load so the next save cannot destroy it."""
+        try:
+            backup = f"{self.config_file}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}"
+            shutil.copy2(self.config_file, backup)
+            return backup
+        except Exception:
+            return None
 
     def get_default_account(self) -> Optional[AccountConfig]:
         """Return the default account, or the first account with a password, or first account, or None."""
@@ -452,24 +582,7 @@ class ConfigManager:
         )
 
         # Filters
-        raw_filters = data.get("filters", {})
-        legacy_val = raw_filters.get("omit_virtual_earth_webcam", raw_filters.get("omit_virtual_and_earth", False))
-        omit_v = bool(raw_filters.get("omit_virtual", legacy_val))
-        omit_ec = bool(raw_filters.get("omit_earthcache", raw_filters.get("omit_earth", legacy_val)))
-        omit_ev = bool(raw_filters.get("omit_events", False))
-        omit_wc = bool(raw_filters.get("omit_webcam", legacy_val))
-
-        omit_trad = bool(raw_filters.get("omit_traditional", False))
-        omit_oth = bool(raw_filters.get("omit_other", False))
-
-        filters = FilterConfig(
-            omit_virtual=omit_v,
-            omit_earthcache=omit_ec,
-            omit_events=omit_ev,
-            omit_webcam=omit_wc,
-            omit_traditional=omit_trad,
-            omit_other=omit_oth
-        )
+        filters = FilterConfig.from_dict(data.get("filters", {}))
 
         # GUI
         raw_gui = data.get("gui", {})
@@ -496,7 +609,8 @@ class ConfigManager:
                     ans_templates.append(AnswerTemplate(
                         name=str(it["name"]),
                         text=str(it["text"]),
-                        ai_prompt=str(it.get("ai_prompt", ""))
+                        ai_prompt=str(it.get("ai_prompt", "")),
+                        intro=str(it["intro"]) if "intro" in it else DEFAULT_ANSWER_INTRO   # older configs get the default
                     ))
                 elif isinstance(it, str):
                     ans_templates.append(AnswerTemplate(name="Default", text=it))
@@ -511,6 +625,10 @@ class ConfigManager:
             for it in raw_prompts:
                 if isinstance(it, dict) and "name" in it and "prompt" in it:
                     prompts.append(SystemPromptConfig(name=str(it["name"]), prompt=str(it["prompt"])))
+        for sp in prompts:                                   # untouched built-in prompts get the newest wording
+            for dflt in get_default_system_prompts():
+                if sp.name == dflt.name and sp.prompt == dflt.prompt.rsplit("\n", 1)[0]:
+                    sp.prompt = dflt.prompt
         if not prompts:
             legacy_sp = str(raw_ai.get("system_prompt", "")).strip()
             prompts = get_default_system_prompts()
@@ -528,12 +646,35 @@ class ConfigManager:
             system_prompt=prompts[0].prompt if prompts else ""
         )
 
+        # Saved AI assistants (older configs only have the single "ai" block -> it becomes the first assistant)
+        profiles: List[AiProfile] = []
+        for it in (data.get("ai_profiles") or []):
+            if isinstance(it, dict) and str(it.get("name", "")).strip():
+                try:
+                    budget = int(it.get("thinking_budget", 1024))
+                except (TypeError, ValueError):
+                    budget = 1024
+                if any(p.name == str(it["name"]) for p in profiles):
+                    continue
+                profiles.append(AiProfile(
+                    name=str(it["name"]), provider=str(it.get("provider", "openai")),
+                    api_key=str(it.get("api_key", "")), model=str(it.get("model", "")),
+                    base_url=str(it.get("base_url", "")), thinking_budget=budget))
+        legacy_ai = None
+        if not profiles:                         # first start with assistants: keep what was configured before
+            legacy_ai = AiProfile(name="Assistant 1", provider=ai_cfg.provider, api_key=ai_cfg.api_key,
+                                  model=ai_cfg.model, base_url=ai_cfg.base_url, thinking_budget=ai_cfg.thinking_budget)
+            profiles = [legacy_ai]
+        active_name = str(data.get("active_ai_profile", ""))
+        if not any(p.name == active_name for p in profiles):
+            active_name = profiles[0].name
+
         # Updates
         raw_updates = data.get("updates", {})
         auto_chk = bool(raw_updates.get("auto_check", data.get("auto_update", True)))
         updates_cfg = UpdatesConfig(auto_check=auto_chk)
 
-        return AppConfig(
+        cfg = AppConfig(
             accounts=accounts,
             folder_path=str(data.get("folder_path", "")),
             last_browse_dir=str(data.get("last_browse_dir", data.get("folder_path", ""))),
@@ -545,10 +686,17 @@ class ConfigManager:
             answer_templates=ans_templates,
             selected_answer_template=str(data.get("selected_answer_template", "Default")),
             send_answers=bool(data.get("send_answers", False)),
+            answer_mode=(data.get("answer_mode") if data.get("answer_mode") in ("off", "log", "only")
+                         else ("log" if data.get("send_answers") else "off")),
             default_answer_source=str(data.get("default_answer_source", "note")),
             ai=ai_cfg,
+            ai_features=bool(data.get("ai_features", True)),
+            ai_profiles=profiles,
+            active_ai_profile=active_name,
             updates=updates_cfg
         )
+        cfg.activate_ai_profile(active_name)     # the working copy (cfg.ai) always mirrors the active assistant
+        return cfg
 
     def _migrate_legacy_config(self, legacy_path: str) -> None:
         """Migrate legacy InputData.json format to new AppConfig format."""

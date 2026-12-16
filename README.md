@@ -34,11 +34,23 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
 * **Realistic Pacing & Jitter**: Configurable delay (0.7s – 1.2s) with randomized jitter prevents mechanical request patterns.
 * **Batch Breathers**: Automatically pauses every 50 caches (4.0s) to avoid triggering Cloudflare or rate-limiters.
 * **Genuine Browser Headers**: Sends authentic browser headers (`Sec-Ch-Ua`, `Referer` per cache, `Origin`, `X-Requested-With`).
-* **Per-Account Cookie Isolation**: Session cookies are safely partitioned per user in `session_cookies.json`, enabling instant account switching without repeated logins.
-* **Auto-Recovery**: Automatically handles `401 Unauthorized` / `403 Forbidden` with instant re-authentication, and handles `429 Too Many Requests` with exponential backoff.
+* **Per-Account Cookie Isolation**: Session cookies are safely partitioned per user in `session_cookies.json`, enabling instant account switching without repeated logins. Copy User uses a separate in-memory session, so it never overwrites your logged-in account.
+* **Auto-Recovery**: Automatically handles `401 Unauthorized` / `403 Forbidden` with instant re-authentication, and handles `429 Too Many Requests` with a cancellable exponential backoff (30 s → 60 s → 120 s, or the server's `Retry-After`) before repeating the request.
+
+### 🧭 Cache Type Filter
+* **Icon buttons** (under *Log text* in Bulk log: Create, Edit and Delete logs): a lit icon = that cache type is processed, a dark icon = it is skipped. *Select all* / *Clear all* switch every type at once. The filter applies to creating, editing and deleting logs, coordinate upload and Copy User, and is remembered between runs.
+
+### ✉️ Send drafts & answers to cache owners
+* **Send drafts** works like *Edit logs*: set log type, date and text, or leave each on `[Keep original]` (empty date) so the draft is published exactly as written. Changed fields are applied to the log right after it is published.
+* **Send answers** (row under *Cache types*; active only while the EarthCache or Virtual Cache icon is lit, available in Create, Edit and Send drafts): *Off*, *Send & log* (answers go to the owner first, then the log is made / edited / published) or *Send only* (no log is made; type, date, template and text are greyed out).
+* The answers are reviewed in a pop-up. Closing it does not lose anything: the run waits, and an **Answer to owner pending** button next to Start / Stop brings the window back.
+* **Auto-send** (tick box in that window, off at the start of every run): check the first answer, tick it and click Send as usual; the following answers are then sent automatically. With AI answers it sends only once the AI has produced the text; an empty answer or an AI failure switches it off again. Caches that need answers (EarthCache, Virtual) are processed first in *Send & log / edit / publish*.
+
+* **AI assistants** (Config & accounts): save several (Gemini or any OpenAI-compatible service such as Groq, OpenRouter, xAI Grok, MetaCentrum), pick the active one by clicking it, reorder by dragging. *Edit* / *+ Add assistant* open a pop-up with provider, base URL, model, API key (eye button) and a connection test. Without an API key the cache note is used instead of AI.
 
 ### 👥 Copy User & Ignore List
-* **Copy User**: Scans another user's logged caches for a given date (via ultra-fast Direct HTTP or password mode) and logs the same caches to your account.
+* **My finds** (button under the GC codes box in *Bulk log caches*): pop-up with a start date and an end date that loads the caches you found in that range into the codes box, e.g. to edit or delete a whole day of logs.
+* **Copy user** (the button next to it, also a pop-up): scans another user's logged caches between a start and an end date (via ultra-fast Direct HTTP or password mode) and loads them into the codes box so you can log the same caches on your account.
 * **Ignore List**: Bulk-add hundreds of caches to your ignore bookmark list in seconds.
 
 ### 💻 Modern GUI + Terminal CLI
@@ -57,6 +69,10 @@ For Windows users, no Python installation or command-line setup is required:
 1. Go to [Releases](https://github.com/Askew137/gc_autologger/releases) (or the **Actions** tab for automated CI builds).
 2. Download and unpack `GC_Autologger_Windows.zip`.
 3. Double-click `GC_Autologger.exe` to launch the application.
+
+Prefer an installer? Download `GC_Autologger_Setup.exe` instead: it shows the licence, offers a desktop shortcut and a Start-menu entry, installs for the current user (no admin rights needed, so in-app updates keep working) and can be removed from Windows "Apps & features". The portable `.exe` / `.zip` stay available.
+
+> **Note:** the optional browser fallback (CAPTCHA login, Copy User in password mode when direct HTTP fails) needs Playwright + Chromium, which are **not** bundled in the exe. The normal HTTP login and all other features work without it; for the browser fallback run the app from source.
 
 ---
 
