@@ -4136,9 +4136,20 @@ class UltimateApp:
                 lambda: messagebox.showwarning("GC Autologger - config.json", load_error, parent=self.root),
             )
         self.root.update_idletasks()      # lay everything out while still hidden, then show the finished window at once
-        self.root.deiconify()
-        self.root.lift()
+        # Do NOT deiconify() here: on Windows CustomTkinter's mainloop() withdraws the window again (it re-applies the
+        # dark title bar) and, because we withdrew it ourselves, never shows it -> process runs, no window.
+        # Reveal it from inside the running loop instead, and re-check once in case the first attempt lost the race.
+        self.root.after(10, self._reveal_window)
+        self.root.after(1500, self._reveal_window)
         self.root.mainloop()
+
+    def _reveal_window(self):
+        try:
+            if self.root.state() == "withdrawn":
+                self.root.deiconify()
+                self.root.lift()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
