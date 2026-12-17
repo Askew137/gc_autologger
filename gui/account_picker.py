@@ -123,7 +123,7 @@ class AccountPicker(ctk.CTkFrame):
                 self._chips.append(chip)
             else:
                 chip.grid_forget()
-        self._schedule_relayout()
+        self._relayout()        # at once (not only when idle): the chips must be in place when this returns
 
     def _schedule_relayout(self, _event=None) -> None:
         if self._relayout_job is None:
@@ -131,7 +131,9 @@ class AccountPicker(ctk.CTkFrame):
 
     def _relayout(self) -> None:
         """Chips and the add button flow into as many lines as the width of the tab needs."""
-        self._relayout_job = None
+        if self._relayout_job is not None:
+            self.after_cancel(self._relayout_job)
+            self._relayout_job = None
         if not self.winfo_exists():
             return
         avail = max(320, self.master.winfo_width() - self._title.winfo_reqwidth() - 60)

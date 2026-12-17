@@ -35,7 +35,9 @@ def main(app):
     p._set_all(True); pump(app, 0.2)
     pump(app, 0.3)
     check(len(p.selected()) == 12 and len(p._chips) == 12, f"select all ticks every account and shows a chip for each ({len(p._chips)})")
-    wait_for(app, lambda: all(c.grid_info() for c in p._chips), timeout=5, what="chips laid out")
+    wait_for(app, lambda: all(c.grid_info() for c in p._chips), timeout=5,
+             what=f"chips laid out (job={p._relayout_job}, mapped={[bool(c.grid_info()) for c in p._chips]}, "
+                  f"master width={p.master.winfo_width()}, flow={p._flow.winfo_manager()!r})")
     rows = {c.grid_info()["row"] for c in p._chips}
     check(len(rows) > 1, f"many chips wrap onto several lines ({len(rows)} lines)")
     p._chips[0].winfo_children()[1].invoke(); pump(app, 0.5)
