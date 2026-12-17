@@ -58,6 +58,7 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
 * **Interactive Config & Accounts Editor**: Add, edit, remove accounts and adjust safety sliders directly from the GUI.
 * **Live Progress & Console**: Displays percentage progress, real-time ETA countdown, and color-coded logs.
 * **CLI Mode**: Full terminal interface available via `./start.sh --cli`.
+* **Scriptable commands**: every operation also runs without a window, see [Command line](#-command-line-no-window) below.
 
 ---
 
@@ -114,12 +115,52 @@ python3 main.py --cli    # Interactive terminal CLI
 
 ---
 
+## ⌨️ Command line (no window)
+
+Every operation of the GUI is available as a non-interactive command (`python3 main.py COMMAND ...`, or `GC_Autologger.exe COMMAND ...` on Windows):
+
+```bash
+python3 main.py status                                    # accounts, saved session, settings
+python3 main.py parse  --file caches.gpx                  # offline: which GC codes are in this file / text?
+python3 main.py log    --codes "GC1ABC GC2DEF" --type FOUND --date 2026-12-13 --text "TFTC" --dry-run
+python3 main.py edit   --file codes.txt --text "New text"     # type and date stay as they are
+python3 main.py delete --list "My list" --dry-run
+python3 main.py ignore --codes GC1ABC --yes
+python3 main.py drafts --list                              # show the drafts / --publish to publish them
+python3 main.py coords --file waypoints.gpx --mode unmodified --dry-run
+python3 main.py lists  [--show NAME_OR_CODE]
+python3 main.py diagnose [--online]                        # support report, see below
+```
+
+* **`--dry-run`** reads everything from geocaching.com (cache types, existing logs, drafts, ...) but changes **nothing**: every write is only announced (`[dry run] would create log on GC1ABC ...`). Without `--dry-run` a command that changes something asks for confirmation, or needs `--yes` when there is no terminal.
+* Caches can come from `--codes` (any separators, `[13-12-2026]` lines give per-day dates), `--file` (GPX / LOC, a folder, or a text file with codes, repeatable) and `--list` (one of your bookmark lists by name, code or URL). `--skip-types earth,virtual` / `--all-types` override the cache type filter of `config.json`.
+* Answers to EarthCache / Virtual Cache owners: `--answers log|only --answer-source note|ai|blank [--review-answers]`.
+* `--json` prints one JSON object per line (log lines, then a final `{"type": "result", ...}`), `--output FILE` writes the output to a file (the windowed Windows exe has no console of its own), `--home DIR` uses another data folder, `--account NAME` another account. Exit code: 0 ok, 1 some items failed, 2 wrong arguments or refused, 3 login failed, 130 interrupted.
+
+### Troubleshooting & support
+
+* **Settings → Copy diagnostics** (or `GC_Autologger.exe --diagnose [--online]`) puts a report on the clipboard and saves it as `diagnostics.txt`: versions, folders, settings without any password / key / cookie, network checks, last log lines. Send it with a bug report.
+* Everything the app logs (and every uncaught error with its traceback) is also written to `autologger.log` in the data folder (the folder of `config.json`).
+
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python3 -m pytest tests -v          # unit tests, command line, GUI scenarios, start-up smoke test
+```
+
+Tests never touch your real `config.json` or the network (they use a temporary data folder via `GC_AUTOLOGGER_HOME`). GitHub Actions runs them on Windows and macOS for every push to `main` (`.github/workflows/tests.yml`), and the Windows release build starts the finished `.exe` once (`GC_AUTOLOGGER_SELFTEST`) before it is published.
+
+---
+
 ## 📁 Project Architecture
 
 ```
 gc_autologger/
-├── main.py                     # Primary entry point (launches GUI or CLI)
-├── cli.py                      # Interactive terminal interface
+├── main.py                     # Primary entry point (GUI, commands, --diagnose)
+├── cli.py                      # Interactive terminal menu (--cli)
+├── cli_commands.py             # Non-interactive commands (status, log, edit, delete, ...)
+├── tests/                      # pytest suite (unit, CLI, GUI scenarios, smoke test)
 ├── requirements.txt            # Python dependencies
 ├── config.example.json         # Example configuration
 ├── core/
@@ -127,6 +168,9 @@ gc_autologger/
 │   ├── converter.py            # Base16/Base31 GC code <-> cacheId converter (from c:geo)
 │   ├── gpx_parser.py           # Universal GPX & LOC parser with namespace stripping
 │   ├── config.py               # JSON settings manager with legacy migration
+│   ├── dryrun.py               # Read-only client for --dry-run (writes are only announced)
+│   ├── applog.py               # autologger.log + uncaught error logging
+│   ├── diagnostics.py          # Support report (--diagnose)
 │   └── safety.py               # Pacing engine, jitter, and rate-limit backoff
 ├── operations/
 │   ├── coordinate_uploader.py  # Bulk coordinate upload manager (2 modes)

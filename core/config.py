@@ -49,6 +49,14 @@ def get_base_dir() -> str:
         - Linux:   $XDG_CONFIG_HOME/gc_autologger or ~/.config/gc_autologger
     """
     global _CACHED_BASE_DIR
+    # Explicit override (tests, CI smoke test of the exe, support): GC_AUTOLOGGER_HOME=<folder>
+    override = os.environ.get("GC_AUTOLOGGER_HOME", "").strip()
+    if override:
+        override = os.path.abspath(os.path.expanduser(override))
+        if _is_dir_writable(override):
+            _CACHED_BASE_DIR = override
+            return override
+
     if _CACHED_BASE_DIR and _is_dir_writable(_CACHED_BASE_DIR):
         return _CACHED_BASE_DIR
 
@@ -173,6 +181,24 @@ class FilterConfig:
             return False
         key = classify_any(*cache_type_candidates)
         return key is not None and key in self.excluded_types
+
+    def filter_list_items(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Items of a Geocaching.com list (`geocacheType` is a numeric id, or a dict with id/name, or a type name)
+        without the caches of excluded types. Items of an unknown type are kept.
+        """
+        if not self.excluded_types:
+            return list(items)
+        kept = []
+        for item in items:
+            c_type = item.get("geocacheType")
+            if isinstance(c_type, dict):
+                excluded = self.is_excluded(c_type.get("id"), c_type.get("name"))
+            else:
+                excluded = self.is_excluded(c_type)
+            if not excluded:
+                kept.append(item)
+        return kept
 
     # -- persistence -----------------------------------------------------------------------
     @classmethod

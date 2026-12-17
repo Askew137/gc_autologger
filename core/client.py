@@ -71,6 +71,9 @@ class GeocachingClient:
     MESSAGE_CENTER_MAX_CHARS = 4000  # "maxCharacters" in the Message Center page settings
     TRPC_DELETE_LOG_URL = "https://www.geocaching.com/api/live/v1/trpc/web.logs.deleteGeocacheLog"
 
+    SESSION_STALE_MESSAGE = ("Ignore confirmation page not recognised: the login session is probably out of date "
+                             "(or the account is not a Premium member). Log in again.")
+
     DEFAULT_USER_AGENT = (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -790,6 +793,32 @@ class GeocachingClient:
 
     def get_user_logs_for_cache(self, gc_code: str) -> List[Dict[str, Any]]:
         """
+        The authenticated user's own log(s) on a cache - NEVER somebody else's.
+
+        A saved login session can pass the API checks while the website's HTML pages still treat it as anonymous; for
+        such a session geocache.logbook ignores sp=true and returns the newest logs of ALL players, which edit/delete
+        would then try to change. So entries of other authors are dropped, and when the logbook turns out to be
+        anonymous the client logs in again once (if credentials are known) and asks again.
+        """
+        def own(entries: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
+            me = (self.logged_in_username or "").strip().casefold()
+            if not me:
+                return entries, False
+            mine = [e for e in entries if str(e.get("author", "")).strip().casefold() == me]
+            return mine, len(mine) != len(entries)
+
+        entries = self._fetch_logbook_own(gc_code)
+        mine, foreign_seen = own(entries)
+        if foreign_seen and self.current_credentials:
+            u, p = self.current_credentials
+            ok, _msg = self.login(u, p)
+            if ok:
+                self._session_ok_until = time.monotonic() + self.SESSION_CHECK_TTL
+                mine, _ = own(self._fetch_logbook_own(gc_code))
+        return mine
+
+    def _fetch_logbook_own(self, gc_code: str) -> List[Dict[str, Any]]:
+        """
         Fetch the authenticated user's own log(s) for a specific cache.
         Replicates c:geo GCParser.getLogs(userToken, Logs.OWN).
         Returns a list of dicts:
@@ -1173,11 +1202,73 @@ class GeocachingClient:
             pass
         return set()
 
+    IGNORE_PAGE_SIZE = 500
+
+    def get_ignore_list_ref(self) -> Optional[str]:
+        """Reference code of the account's Ignore List (a list of type "il", e.g. 'ILC5R8F'); None for Basic members."""
+        if getattr(self, "_ignore_list_ref", None):
+            return self._ignore_list_ref
+        try:
+            headers = {"Accept": "application/json"}
+            bearer = self.get_oauth_bearer_token()
+            if bearer:
+                headers["Authorization"] = f"Bearer {bearer}"
+            resp = self.session.get(f"{self.BASE_URL}/api/proxy/web/v1/lists?skip=0&take=10&type=il", headers=headers, timeout=12)
+            if resp.status_code == 200:
+                data = resp.json()
+                items = data if isinstance(data, list) else (data.get("data") or [])
+                if items and items[0].get("referenceCode"):
+                    self._ignore_list_ref = str(items[0]["referenceCode"]).upper()
+                    return self._ignore_list_ref
+        except Exception:
+            pass
+        return None
+
     def get_ignored_cache_codes(self) -> set:
         """
-        Fetch all GC codes currently on the user's Ignore List in a single fast request.
-        Extracts geocache codes from /plan/lists/ignored.
+        GC codes currently on the user's Ignore List - ALL of them, however long the list is.
+
+        The web page /plan/lists/ignored only shows the first 500 (sorted by name), so the list is read through
+        the list API page by page. After the call `ignored_list_complete` says whether the answer is the whole list
+        (False when the request failed or the server reported more caches than were read) and `ignored_list_total`
+        holds the number the server reported (None if unknown). Callers must not conclude "not on the list" from a
+        code missing in an incomplete answer.
         """
+        self.ignored_list_complete = False
+        self.ignored_list_total = None
+        codes: set = set()
+
+        ref = self.get_ignore_list_ref()
+        if ref:
+            try:
+                headers = {"Accept": "application/json"}
+                bearer = self.get_oauth_bearer_token()
+                if bearer:
+                    headers["Authorization"] = f"Bearer {bearer}"
+                skip, take = 0, self.IGNORE_PAGE_SIZE
+                while True:
+                    resp = self.session.get(
+                        f"{self.BASE_URL}/api/proxy/web/v1/lists/{ref}/geocaches?skip={skip}&take={take}",
+                        headers=headers, timeout=20)
+                    if resp.status_code != 200:
+                        break
+                    data = resp.json()
+                    items = data.get("data") or []
+                    total = data.get("total")
+                    self.ignored_list_total = total if isinstance(total, int) else self.ignored_list_total
+                    codes.update(str(g["referenceCode"]).upper() for g in items if g.get("referenceCode"))
+                    skip += take
+                    if not items or len(items) < take or (isinstance(total, int) and skip >= total):
+                        self.ignored_list_complete = True
+                        break
+                if self.ignored_list_complete:
+                    if self.ignored_list_total is None:
+                        self.ignored_list_total = len(codes)
+                    return codes
+            except Exception:
+                pass
+
+        # Fallback: the first page (at most 500 caches) of /plan/lists/ignored
         try:
             resp = self.session.get(f"{self.BASE_URL}/plan/lists/ignored", timeout=12)
             if resp.status_code == 200:
@@ -1185,11 +1276,15 @@ class GeocachingClient:
                 if match:
                     data = json.loads(match.group(1))
                     page_props = data.get("props", {}).get("pageProps", {})
-                    geocaches = page_props.get("geocaches", {}).get("data", [])
-                    return {g.get("referenceCode").upper() for g in geocaches if g.get("referenceCode")}
+                    geo = page_props.get("geocaches", {})
+                    page_codes = {g.get("referenceCode").upper() for g in geo.get("data", []) if g.get("referenceCode")}
+                    total = geo.get("total")
+                    self.ignored_list_total = total if isinstance(total, int) else None
+                    self.ignored_list_complete = isinstance(total, int) and len(page_codes) >= total
+                    return page_codes
         except Exception:
             pass
-        return set()
+        return codes
 
     def _open_ignore_page(self, gc_code: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
         """
@@ -1233,6 +1328,9 @@ class GeocachingClient:
         if page_resp.status_code != 200:
             return None, f"Could not open ignore confirmation page ({page_resp.status_code})"
         page = page_resp.text
+        if "payments.geocaching.com" in page_resp.url or 'name="ctl00$ContentBody$btnYes"' not in page:
+            # e.g. redirected to "Become a Premium Member": the legacy pages see a half-expired session as anonymous
+            return None, self.SESSION_STALE_MESSAGE
 
         def _field(pattern: str) -> str:
             m = re.search(pattern, page)
@@ -1257,6 +1355,17 @@ class GeocachingClient:
             "verification_token": self._extract_request_verification_token(page) or "",
         }, None
 
+    def _open_ignore_page_relogin(self, gc_code: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        """_open_ignore_page; when the page is not recognised, log in again once (if credentials are known) and retry."""
+        info, err = self._open_ignore_page(gc_code)
+        if err == self.SESSION_STALE_MESSAGE and self.current_credentials:
+            u, p = self.current_credentials
+            ok, _msg = self.login(u, p)
+            if ok:
+                self.verification_token = None
+                info, err = self._open_ignore_page(gc_code)
+        return info, err
+
     def _submit_ignore_form(self, info: Dict[str, Any], btn_value: str, fallback_token: str = "") -> "requests.Response":
         post_data = {
             "__EVENTTARGET": "",
@@ -1278,7 +1387,7 @@ class GeocachingClient:
         """
         token = self.get_verification_token()
         try:
-            info, err = self._open_ignore_page(gc_code)
+            info, err = self._open_ignore_page_relogin(gc_code)
             if err:
                 return False, err
             if info["is_listed"]:
@@ -1297,7 +1406,7 @@ class GeocachingClient:
         """
         token = self.get_verification_token()
         try:
-            info, err = self._open_ignore_page(gc_code)
+            info, err = self._open_ignore_page_relogin(gc_code)
             if err:
                 # keep the un-ignore wording for the missing-link case
                 if err == "Ignore link not found on cache page." or err.startswith("Ignore list is a Premium"):
@@ -1464,32 +1573,47 @@ class GeocachingClient:
 
         return geocaches, list_name
 
+    TRPC_LIST_REMOVE_URL = "https://www.geocaching.com/api/live/v1/trpc/web.lists.bulkDeleteGeocaches"
+
     def remove_cache_from_list(self, list_ref: str, gc_code: str) -> Tuple[bool, str]:
         """
-        Remove a single geocache from a Bookmark list using Groundspeak Web Proxy API.
-        Endpoint: DELETE /api/proxy/web/v1/lists/{list_ref}/geocaches/{gc_code}
+        Remove a geocache from one of your Bookmark lists (what "Delete from list" does on the website).
+        tRPC web.lists.bulkDeleteGeocaches (the old DELETE /api/proxy/web/v1/lists/{ref}/geocaches/{code} answers HTTP 405).
         """
         ref_code = self.extract_list_reference_code(list_ref)
         if not ref_code:
             return False, "Invalid list reference code"
 
         clean_code = gc_code.strip().upper()
+        csrf = self.get_csrf_token()
+        if not csrf:
+            return False, "Failed to retrieve CSRF token."
         bearer = self.get_oauth_bearer_token()
         headers = {
-            "Accept": "application/json",
-            "Referer": f"{self.BASE_URL}/plan/lists/{ref_code}"
+            "CSRF-Token": csrf,
+            "Content-Type": "application/json",
+            "Referer": f"{self.BASE_URL}/plan/lists/{ref_code}",
         }
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
-
-        csrf = self.get_csrf_token()
-        if csrf:
-            headers["X-Csrf-Token"] = csrf
+        body = {"0": {"listReferenceCode": ref_code, "referenceCodes": [clean_code]}}
 
         try:
-            url = f"{self.BASE_URL}/api/proxy/web/v1/lists/{ref_code}/geocaches/{clean_code}"
-            resp = self.session.delete(url, headers=headers, timeout=12)
-            if resp.status_code in (200, 204):
+            resp = self.session.post(f"{self.TRPC_LIST_REMOVE_URL}?batch=1", headers=headers, json=body, timeout=15)
+            if resp.status_code in (401, 403) and self.ensure_valid_session(force=True):
+                headers["CSRF-Token"] = self.get_csrf_token(force_refresh=True) or csrf
+                refreshed = self.get_oauth_bearer_token(force_refresh=True)
+                if refreshed:
+                    headers["Authorization"] = f"Bearer {refreshed}"
+                resp = self.session.post(f"{self.TRPC_LIST_REMOVE_URL}?batch=1", headers=headers, json=body, timeout=15)
+            if resp.status_code in (200, 201):
+                data = resp.json()
+                item = data[0] if isinstance(data, list) and data else {}
+                if "error" in item:
+                    return False, f"API error: {item['error'].get('message', 'unknown')}"
+                count = (item.get("result", {}).get("data", {}) or {}).get("count")
+                if count == 0:
+                    return True, f"{clean_code} was not in list {ref_code}"
                 return True, f"Removed {clean_code} from list {ref_code}"
             return False, f"HTTP {resp.status_code}: {resp.text[:100]}"
         except Exception as e:

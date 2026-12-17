@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="50.087500" lon="14.421400"><name>GC1ABC</name><desc>First cache</desc></wpt>
+  <wpt lat="49.195100" lon="16.606800"><name>GC2DEF</name><desc>Second cache</desc></wpt>
+</gpx>

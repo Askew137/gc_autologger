@@ -51,6 +51,42 @@ jobs:
             --add-data "config.example.json;." `
             main.py
 
+      - name: Smoke test the built exe
+        # The exe must really open its window, every tab must work, and the command line must be bundled correctly.
+        # (v2.0.0 shipped an exe whose window never appeared; this step makes that impossible to release again.)
+        shell: pwsh
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP "gc_smoke"
+          New-Item -ItemType Directory -Force $smoke | Out-Null
+          '{"accounts": [], "updates": {"auto_check": false}, "gui": {"language": "en", "theme": "dark"}}' |
+            Set-Content -Encoding ascii (Join-Path $smoke "config.json")
+          $env:GC_AUTOLOGGER_HOME = $smoke
+          $exe = (Resolve-Path "dist/GC_Autologger.exe").Path
+
+          Write-Host "--- GUI start-up self-test"
+          $env:GC_AUTOLOGGER_SELFTEST = Join-Path $smoke "selftest.json"
+          $p = Start-Process -FilePath $exe -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Error "The exe did not finish its self-test within 120 s (window never opened or the app hung)"; exit 1 }
+          Remove-Item Env:GC_AUTOLOGGER_SELFTEST
+          if (Test-Path (Join-Path $smoke "selftest.json")) { Get-Content (Join-Path $smoke "selftest.json") } else { Write-Warning "no selftest.json was written" }
+          $logfile = Join-Path $smoke "autologger.log"
+          if (Test-Path $logfile) { Write-Host "--- autologger.log"; Get-Content $logfile }
+          if ($p.ExitCode -ne 0) { Write-Error "Self-test failed (exit code $($p.ExitCode))"; exit 1 }
+
+          Write-Host "--- command line (parse)"
+          $out = Join-Path $smoke "parse.json"
+          $p = Start-Process -FilePath $exe -ArgumentList @("parse", "--codes", "GC1ABC GC2DEF", "--json", "--output", $out) -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Write-Error "parse exited with $($p.ExitCode)"; exit 1 }
+          $json = (Get-Content $out | Select-Object -Last 1 | ConvertFrom-Json)
+          if (($json.codes -join ",") -ne "GC1ABC,GC2DEF") { Write-Error "parse returned unexpected codes"; exit 1 }
+
+          Write-Host "--- diagnostics"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--diagnose", "--no-dialog") -PassThru -Wait
+          if ($p.ExitCode -ne 0) { Write-Error "--diagnose exited with $($p.ExitCode)"; exit 1 }
+          $diag = Join-Path $smoke "diagnostics.txt"
+          if (-not (Test-Path $diag)) { Write-Error "diagnostics.txt was not written"; exit 1 }
+          Get-Content $diag
+
       - name: Build Windows installer (Inno Setup)
         id: installer
         # a failing installer must not block the portable .exe release

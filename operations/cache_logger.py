@@ -773,8 +773,8 @@ class CacheLogger:
 
         log("Fetching current Ignore list from your account...", "info")
         ignored_set = self.client.get_ignored_cache_codes()
-        if ignored_set:
-            log(f"Found {len(ignored_set)} cache(s) already on your Ignore list.", "info")
+        self._log_ignore_snapshot(ignored_set, "already on", log)
+        changed: List[str] = []
 
         start_time = time.time()
         for idx, gc_code in enumerate(gc_codes, 1):
@@ -805,6 +805,7 @@ class CacheLogger:
             if success:
                 success_count += 1
                 ignored_set.add(clean_code)
+                changed.append(clean_code)
                 log(f"{prefix} {message}", "success")
                 if remove_from_source_list and source_list_code:
                     del_ok, del_msg = self.client.remove_cache_from_list(source_list_code, clean_code)
@@ -825,6 +826,9 @@ class CacheLogger:
                 if not self.safety.wait_before_next(idx, total):
                     break
 
+        success_count, failed_count = self._verify_ignore_changes(
+            changed, True, success_count, failed_count, failed_items, log)
+
         total_elapsed = time.time() - start_time
         return {
             "total": total,
@@ -834,6 +838,42 @@ class CacheLogger:
             "cancelled": self.safety.is_cancelled,
             "elapsed_seconds": total_elapsed
         }
+
+    def _log_ignore_snapshot(self, ignored_set: Set[str], phrase: str, log: Callable[[str, str], None]) -> None:
+        """Say how many caches are on the Ignore list - and warn when the answer is only a part of it."""
+        total = getattr(self.client, "ignored_list_total", None)
+        complete = getattr(self.client, "ignored_list_complete", True)
+        if complete:
+            log(f"Found {len(ignored_set)} cache(s) {phrase} your Ignore list.", "info")
+        else:
+            of = f" of {total}" if total else ""
+            log(f"Could read only {len(ignored_set)}{of} cache(s) of your Ignore list; "
+                f"each cache is therefore checked individually.", "warning")
+
+    def _verify_ignore_changes(self, changed: List[str], expect_ignored: bool, success_count: int, failed_count: int,
+                               failed_items: List[Dict[str, str]], log: Callable[[str, str], None]) -> Tuple[int, int]:
+        """After a run: read the Ignore list again and turn every "success" the server did not really apply into a
+        failure (an expired login session makes the website answer 200 without changing anything)."""
+        if not changed or getattr(self.client, "dry_run", False) or self.safety.is_cancelled:
+            return success_count, failed_count
+        try:
+            now = self.client.get_ignored_cache_codes()
+        except Exception:
+            return success_count, failed_count
+        if not getattr(self.client, "ignored_list_complete", True):
+            log("Could not re-read the whole Ignore list to confirm the changes.", "warning")
+            return success_count, failed_count
+        wrong = [c for c in changed if (c in now) != expect_ignored]
+        for code in wrong:
+            success_count -= 1
+            failed_count += 1
+            reason = ("the server reported success but the cache is not on your Ignore list" if expect_ignored
+                      else "the server reported success but the cache is still on your Ignore list")
+            failed_items.append({"gccode": code, "reason": reason})
+            log(f"{code}: {reason} - log in again and retry.", "error")
+        if not wrong:
+            log(f"Confirmed on the server: {len(changed)} change(s) applied to your Ignore list.", "info")
+        return success_count, failed_count
 
     def run_unignore(
         self,
@@ -858,7 +898,9 @@ class CacheLogger:
 
         log("Fetching current Ignore list from your account...", "info")
         ignored_set = self.client.get_ignored_cache_codes()
-        log(f"Found {len(ignored_set)} cache(s) currently on your Ignore list.", "info")
+        self._log_ignore_snapshot(ignored_set, "currently on", log)
+        list_is_complete = getattr(self.client, "ignored_list_complete", True)
+        changed: List[str] = []
 
         start_time = time.time()
         for idx, gc_code in enumerate(gc_codes, 1):
@@ -869,8 +911,9 @@ class CacheLogger:
             prefix = f"[{idx}/{total}] {gc_code}"
             clean_code = gc_code.strip().upper()
 
-            # Fast check: if not in ignored_set, it's already un-ignored (0 network calls)
-            if clean_code not in ignored_set:
+            # Fast check: not in the (complete!) ignored_set -> already un-ignored (0 network calls). With a partial
+            # snapshot the cache page decides (client.unignore_cache looks at the real state).
+            if list_is_complete and clean_code not in ignored_set:
                 success_count += 1
                 log(f"{prefix} ⏩ Not on Ignore list (already un-ignored)", "info")
                 percent = (idx / total) * 100
@@ -883,6 +926,7 @@ class CacheLogger:
             if success:
                 success_count += 1
                 ignored_set.discard(clean_code)
+                changed.append(clean_code)
                 log(f"{prefix} ✅ {message}", "success")
             else:
                 failed_count += 1
@@ -896,6 +940,9 @@ class CacheLogger:
             if idx < total:
                 if not self.safety.wait_before_next(idx, total):
                     break
+
+        success_count, failed_count = self._verify_ignore_changes(
+            changed, False, success_count, failed_count, failed_items, log)
 
         total_elapsed = time.time() - start_time
         return {

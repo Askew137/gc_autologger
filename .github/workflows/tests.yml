@@ -1,0 +1,55 @@
+name: Tests
+
+# Runs the whole test suite (unit tests + GUI scenarios + a start-up smoke test) on Windows and macOS.
+# The windows job is the one that catches "works on my Mac, not on the friend's PC" problems before a release.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: '3.11'      # same Python as the released exe
+          - os: macos-latest
+            python: '3.12'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: 'pip'
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest tests -v --durations=10
+
+      - name: Upload data folders of failed GUI scenarios
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-output-${{ matrix.os }}
+          path: ${{ runner.temp }}/pytest-of-*/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7

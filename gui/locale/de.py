@@ -169,6 +169,7 @@ CATALOG.update({
     "Notes": "Notizen",
     "Tip: If you are not sure what you are doing, do not modify these values. The default timings are carefully tuned to prevent rate limits and bot challenges.": "Tipp: Wenn du dir nicht sicher bist, ändere diese Werte nicht. Die Standardzeiten sind sorgfältig abgestimmt, damit weder Anfragelimits noch Bot-Prüfungen ausgelöst werden.",
     "Copy config file path": "Pfad der Konfigurationsdatei kopieren",
+    "Copy diagnostics": "Diagnose kopieren",
     "Copied ✓": "Kopiert ✓",
     "Default account": "Standardkonto",
     "Ready": "Bereit",

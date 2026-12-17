@@ -53,6 +53,7 @@ from core.version import __version__ as APP_VERSION
 from core import i18n
 from core.i18n import tr, src
 from core import updater
+from core import applog, diagnostics
 from core.updater import ReleaseInfo
 import gui.theme as theme
 
@@ -89,6 +90,7 @@ class UltimateApp:
         # Build the whole UI while the window is hidden: every forced redraw of a visible window is painted on screen
         # one widget at a time (about 7 s for the ~800 widgets), hidden it takes under a second. run() shows it.
         self.root.withdraw()
+        applog.install_excepthooks(self.root)      # uncaught errors -> autologger.log (the exe has no console)
         theme.install_button_autofit()
         self.root.title(tr("GC Autologger v{APP_VERSION}", APP_VERSION=APP_VERSION))
         self.root.geometry("1050x780")
@@ -141,7 +143,8 @@ class UltimateApp:
         self._check_active_checkpoint()
 
         # Automatically check for updates on startup if enabled
-        if getattr(self.config, "updates", None) and self.config.updates.auto_check:
+        if (getattr(self.config, "updates", None) and self.config.updates.auto_check
+                and not os.environ.get("GC_AUTOLOGGER_SELFTEST")):
             self.root.after(2000, lambda: self._start_background_update_check(silent=True))
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_window)
@@ -1465,7 +1468,12 @@ class UltimateApp:
             file_sec, text=tr("Copy config file path"), width=160, height=28,
             fg_color=theme.ACCENT_BLUE, command=self._copy_config_path,
         )
-        self.btn_copy_cfg_path.pack(anchor="w", padx=18, pady=(0, 12))
+        self.btn_copy_cfg_path.pack(anchor="w", padx=18, pady=(0, 6))
+        self.btn_diagnostics = ctk.CTkButton(
+            file_sec, text=tr("Copy diagnostics"), width=160, height=28,
+            fg_color=theme.ACCENT_BLUE, command=self._copy_diagnostics,
+        )
+        self.btn_diagnostics.pack(anchor="w", padx=18, pady=(0, 12))
 
         self._refresh_ai_profiles_view()
         self._update_ai_hint()
@@ -1479,6 +1487,22 @@ class UltimateApp:
         self.btn_copy_cfg_path.configure(text=tr("Copied ✓"))
         self.root.after(1500, lambda: self.btn_copy_cfg_path.winfo_exists()
                         and self.btn_copy_cfg_path.configure(text=tr("Copy config file path")))
+
+    def _copy_diagnostics(self):
+        """Support report (versions, paths, settings without secrets, last log lines) on the clipboard and in
+        diagnostics.txt - paste it into a bug report."""
+        try:
+            text = diagnostics.collect(online=False, gui_check=False)
+        except Exception as exc:                       # the report itself must never crash the app
+            text = f"Diagnostics failed: {type(exc).__name__}: {exc}"
+        path = diagnostics.save_report(text)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update_idletasks()
+        self.btn_diagnostics.configure(text=tr("Copied ✓"))
+        self.root.after(1500, lambda: self.btn_diagnostics.winfo_exists()
+                        and self.btn_diagnostics.configure(text=tr("Copy diagnostics")))
+        self.log(f"Diagnostics copied to the clipboard" + (f" and saved to {path}." if path else "."), "info")
 
     # ------------------------------------------------------------------ appearance & language
     _THEME_CHOICES = (("dark", "Dark"), ("light", "Light"), ("system", "System"))
@@ -1713,7 +1737,8 @@ class UltimateApp:
     # --------------------------------------------------------------------------
 
     def log(self, message: str, level: str = "info"):
-        """Thread-safe batched logging into console with timestamps."""
+        """Thread-safe batched logging into console with timestamps (and into autologger.log for support)."""
+        applog.write(message, level)
         timestamp = datetime.now().strftime("%H:%M:%S")
         line = f"[{timestamp}] {message}\n"
         with self._log_lock:
@@ -2323,17 +2348,8 @@ class UltimateApp:
                     if target == "bulk":
                         # Filter by active types
                         if f_cfg.has_any_enabled:
-                            filtered_caches = []
-                            for c in caches:
-                                c_type = c.get("geocacheType")
-                                t_name = c_type.get("name") if isinstance(c_type, dict) else c_type
-                                t_id = c_type.get("id") if isinstance(c_type, dict) else None
-                                is_filt = f_cfg.is_excluded(t_id, t_name)
-                                if not is_filt:
-                                    filtered_caches.append(c)
-
-                            omitted = total_count - len(filtered_caches)
-                            caches = filtered_caches
+                            caches = f_cfg.filter_list_items(caches)
+                            omitted = total_count - len(caches)
 
                         codes = [c["referenceCode"] for c in caches if c.get("referenceCode")]
                         def apply_bulk():
@@ -4217,7 +4233,58 @@ class UltimateApp:
         # Reveal it from inside the running loop instead, and re-check once in case the first attempt lost the race.
         self.root.after(10, self._reveal_window)
         self.root.after(1500, self._reveal_window)
+        self.selftest_exit_code: Optional[int] = None
+        if os.environ.get("GC_AUTOLOGGER_SELFTEST"):
+            self.root.after(3000, self._selftest)
         self.root.mainloop()
+        if self.selftest_exit_code is not None:
+            sys.exit(self.selftest_exit_code)
+
+    def _selftest(self):
+        """CI smoke test of the built exe (GC_AUTOLOGGER_SELFTEST=<result file> or 1): the window must really be on screen,
+        every tab must open, and nothing may have raised. Writes a JSON result and closes the app (exit code 0 = ok)."""
+        import json
+        checks: Dict[str, Any] = {}
+        problems: List[str] = []
+        try:
+            self.root.update()
+            checks["state"] = self.root.state()
+            checks["viewable"] = bool(self.root.winfo_viewable())
+            checks["size"] = f"{self.root.winfo_width()}x{self.root.winfo_height()}"
+            if checks["state"] == "withdrawn" or not checks["viewable"]:
+                problems.append("main window is not visible (withdrawn)")
+            if self.root.winfo_width() < 400 or self.root.winfo_height() < 300:
+                problems.append(f"main window has a strange size {checks['size']}")
+            tabs = (self.TAB_LOGGER, self.TAB_COORDS, self.TAB_IGNORE, self.TAB_SETTINGS)
+            for tab in tabs:
+                self.tabview.set(tab)
+                self.root.update()
+            checks["tabs"] = list(tabs)
+            for mode in ("Create logs", "Edit logs", "Send drafts", "Delete logs"):
+                label = tr(mode)
+                self.tabview.set(self.TAB_LOGGER)
+                self.logger_mode_seg.set(label)
+                self._on_logger_mode_changed(label)
+                self.root.update()
+            checks["language"] = self.language
+            checks["errors_logged"] = applog.error_count()
+            if applog.error_count():
+                problems.append(f"{applog.error_count()} error(s) were logged: {applog.last_error()}")
+        except Exception as exc:
+            import traceback
+            problems.append(f"self-test crashed: {type(exc).__name__}: {exc}")
+            applog.write("Self-test crashed:\n" + traceback.format_exc(), "error")
+        result = {"ok": not problems, "problems": problems, "version": APP_VERSION, "checks": checks}
+        target = os.environ.get("GC_AUTOLOGGER_SELFTEST", "")
+        if not target or target == "1":
+            target = os.path.join(get_base_dir(), "selftest.json")
+        try:
+            with open(target, "w", encoding="utf-8") as f:
+                json.dump(result, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
+        self.selftest_exit_code = 0 if result["ok"] else 1
+        self.root.destroy()
 
     def _reveal_window(self):
         try:

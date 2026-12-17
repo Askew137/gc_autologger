@@ -169,6 +169,7 @@ CATALOG.update({
     "Notes": "Poznámky",
     "Tip: If you are not sure what you are doing, do not modify these values. The default timings are carefully tuned to prevent rate limits and bot challenges.": "Tip: Pokud si nejste jistí, tyto hodnoty neměňte. Výchozí časování je pečlivě vyladěné, aby nedocházelo k omezení počtu požadavků ani k ověřování, že nejste robot.",
     "Copy config file path": "Kopírovat cestu ke konfiguračnímu souboru",
+    "Copy diagnostics": "Kopírovat diagnostiku",
     "Copied ✓": "Zkopírováno ✓",
     "Default account": "Výchozí účet",
     "Ready": "Připraveno",
