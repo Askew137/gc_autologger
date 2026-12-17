@@ -129,14 +129,19 @@ class CacheTypeFilterBar(ctk.CTkFrame):
         controls.pack(anchor="w", fill="x", pady=(2, 0))
         if title:
             ctk.CTkLabel(controls, text=title, font=ctk.CTkFont(weight="bold", size=12)).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(
-            controls, text=tr("Select all"), width=68, height=24, font=ctk.CTkFont(size=11),
-            fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, command=lambda: self._set_all(False)
-        ).pack(side="left", padx=(0, 4))
-        ctk.CTkButton(
-            controls, text=tr("Clear all"), width=62, height=24, font=ctk.CTkFont(size=11),
-            fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, command=lambda: self._set_all(True)
-        ).pack(side="left", padx=4)
+        self._locked = False
+        self._all_buttons = [
+            ctk.CTkButton(
+                controls, text=tr("Select all"), width=68, height=24, font=ctk.CTkFont(size=11),
+                fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, text_color_disabled=theme.TEXT_DISABLED,
+                command=lambda: self._set_all(False)),
+            ctk.CTkButton(
+                controls, text=tr("Clear all"), width=62, height=24, font=ctk.CTkFont(size=11),
+                fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, text_color_disabled=theme.TEXT_DISABLED,
+                command=lambda: self._set_all(True)),
+        ]
+        self._all_buttons[0].pack(side="left", padx=(0, 4))
+        self._all_buttons[1].pack(side="left", padx=4)
         help_button(controls, "type_filter").pack(side="left", padx=(6, 0))
 
         self.refresh()
@@ -180,11 +185,25 @@ class CacheTypeFilterBar(ctk.CTkFrame):
         for group in CACHE_TYPE_GROUPS:
             self._buttons[group.key].set_state(self.filters.excludes_group(group.key))
 
+    def set_locked(self, locked: bool) -> None:
+        """While a run uses the filter: the icons keep showing it but cannot be changed."""
+        self._locked = locked
+        for b in self._all_buttons:
+            b.configure(state="disabled" if locked else "normal")
+        cursor = "arrow" if locked else ("pointinghand" if _IS_MAC else "hand2")
+        for btn in self._buttons.values():
+            for w in (btn, btn._label):
+                w.configure(cursor=cursor)
+
     def _toggle(self, key: str) -> None:
+        if self._locked:
+            return
         self.filters.set_group_excluded(key, not self.filters.excludes_group(key))
         self._changed()
 
     def _set_all(self, excluded: bool) -> None:
+        if self._locked:
+            return
         self.filters.set_all_excluded(excluded)
         self._changed()
 

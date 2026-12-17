@@ -96,3 +96,15 @@ def test_edit_and_delete_skip_filtered_types_without_touching_them():
         client = SimpleClient()
         getattr(CacheLogger(client, fast_safety()), method)(["GCE", "GCT"], on_log=lambda m, l: None)
         assert client.touched == ["GCE", "GCT"], method
+
+
+def test_answer_requests_carry_a_counter_for_the_answer_window():
+    payloads = []
+
+    def ask(p):
+        payloads.append(p)
+        return ("SEND", "a", "t")
+    CacheLogger(DraftsClient(), fast_safety()).run_send_concepts(
+        on_log=lambda m, l: None, send_answers=True, answer_templates=[AnswerTemplate(name="t", text="[...]")], on_ask_answer=ask)
+    assert [p["answer_number"] for p in payloads] == [1]
+    assert payloads[0]["answers_total"] == 1          # one of the two drafts is an EarthCache

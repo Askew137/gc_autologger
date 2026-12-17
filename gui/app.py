@@ -41,6 +41,7 @@ from core.gpx_parser import (
 from core.ai_service import AiService
 from operations.coordinate_uploader import CoordinateUploader
 from gui.filter_bar import CacheTypeFilterBar
+from gui.account_picker import AccountPicker
 from gui.answer_window import AnswerWindow
 from gui.banner import HatchedBanner
 from gui.ai_dialog import AiAssistantDialog
@@ -48,6 +49,7 @@ from gui.svg_icon import load_svg, native_image, render_pil
 from gui.reorder import DragReorder
 from gui.help import help_button, section_header
 from operations.cache_logger import CacheLogger, LOG_TYPE_NAMES, format_answer_message
+from operations.multi_account import run_on_accounts
 from operations.user_copy import UserLogCopier
 from core.version import __version__ as APP_VERSION
 from core import i18n
@@ -119,6 +121,8 @@ class UltimateApp:
         self.selected_coords_files: List[str] = []
         self.selected_ignore_files: List[str] = []
         self.is_running = False
+        self._run_locked = False          # settings of the tabs are greyed out while an operation runs
+        self.running_op = ""
         self.ignore_source_list_code: Optional[str] = None
         self.var_empty_source_list = ctk.BooleanVar(value=False)
 
@@ -271,6 +275,7 @@ class UltimateApp:
         self.root.after(400, self._poll_code_dates)
         self._build_tab_ignore()
         self._build_tab_settings()
+        self._refresh_account_pickers()
 
         # 3. Bottom Frame (Progress bar & Console Log)
         self.bottom_frame = ctk.CTkFrame(self.root, height=220, corner_radius=8, fg_color=theme.CARD_BG)
@@ -448,7 +453,8 @@ class UltimateApp:
         self.coords_opt_frame.pack(fill="x", pady=6, padx=6)
 
         # Row 0: Target data selection (Coordinates / Personal Notes)
-        ctk.CTkLabel(self.coords_opt_frame, text=tr("Upload data:"), font=ctk.CTkFont(weight="bold")).grid(row=0, column=0, padx=10, pady=(8, 4), sticky="w")
+        self.lbl_coords_data = ctk.CTkLabel(self.coords_opt_frame, text=tr("Upload data:"), font=ctk.CTkFont(weight="bold"))
+        self.lbl_coords_data.grid(row=0, column=0, padx=10, pady=(8, 4), sticky="w")
 
         self.var_upload_coords = ctk.BooleanVar(value=True)
         self.chk_upload_coords = ctk.CTkCheckBox(
@@ -490,6 +496,18 @@ class UltimateApp:
         )
         self.rad_coords_unmodified.grid(row=2, column=1, columnspan=2, padx=10, pady=(4, 8), sticky="w")
         help_button(self.coords_opt_frame, "coords_mode").grid(row=1, column=3, padx=(0, 10), pady=(4, 8), sticky="w")
+
+        # Row 3: cache types to upload (own filter, independent of the Logging tab)
+        self.lbl_coords_types = ctk.CTkLabel(self.coords_opt_frame, text=tr("Cache types:"), font=ctk.CTkFont(weight="bold"))
+        self.lbl_coords_types.grid(row=3, column=0, padx=10, pady=(4, 8), sticky="nw")
+        self.filter_bar_coords = CacheTypeFilterBar(
+            self.coords_opt_frame, self.config.coords_filters, on_change=self._on_coords_filter_changed)
+        self.filter_bar_coords.grid(row=3, column=1, columnspan=3, padx=10, pady=(0, 8), sticky="w")
+
+        # Row 4: the same upload for other saved accounts too, one after another
+        self.picker_coords_accounts = AccountPicker(
+            self.coords_opt_frame, tr("Also upload for accounts:"))
+        self.picker_coords_accounts.grid(row=4, column=0, columnspan=4, padx=10, pady=(0, 10), sticky="w")
 
 
         # Summary / Queue label
@@ -563,7 +581,8 @@ class UltimateApp:
         mode_frame = ctk.CTkFrame(self.tab_logger, fg_color="transparent")
         mode_frame.pack(fill="x", padx=14, pady=(8, 4))
 
-        ctk.CTkLabel(mode_frame, text=tr("Action:"), font=ctk.CTkFont(weight="bold", size=13)).pack(side="left", padx=(0, 10))
+        self.lbl_logger_action = ctk.CTkLabel(mode_frame, text=tr("Action:"), font=ctk.CTkFont(weight="bold", size=13))
+        self.lbl_logger_action.pack(side="left", padx=(0, 10))
 
         self.logger_mode_var = ctk.StringVar(value="CREATE")
         self.logger_mode_seg = ctk.CTkSegmentedButton(
@@ -888,24 +907,64 @@ class UltimateApp:
                 seg.set(wanted)
         self._answers_seg_values = values
         (self.seg_answers if applicable else self.seg_answers_dim).tkraise()
-        self.lbl_send_answers.configure(text_color=theme.TEXT_PRIMARY if applicable else theme.TEXT_MUTED)
+        self._refresh_answers_label()
         self._lock_log_fields(self._effective_answer_mode() == "only")
+
+    def _refresh_answers_label(self):
+        active = self._answers_applicable() and not self._run_locked
+        self.lbl_send_answers.configure(text_color=theme.TEXT_PRIMARY if active else theme.TEXT_MUTED)
 
     def _lock_log_fields(self, locked: bool):
         """'Send only' sends no log, so type, date, template and text are greyed out."""
         if locked == self._answers_only:
             return
+        self._answers_only = locked
+        self._apply_field_lock()
+
+    def _apply_field_lock(self):
+        """Log fields are greyed out while only answers are sent, and while any operation is running."""
+        locked = self._answers_only or self._run_locked
         state = "disabled" if locked else "normal"
         for w in (self.combo_log_type, self.combo_template, self.txt_log_message):
             w.configure(state=state)
         self.txt_log_message.configure(text_color=theme.TEXT_MUTED if locked else self._textbox_color)
         for lbl in (self.lbl_log_type, self.lbl_log_tmpl, self.lbl_log_msg):
             lbl.configure(text_color=theme.TEXT_MUTED if locked else self._label_color)
-        self._answers_only = locked
         self._refresh_date_lock()
 
     def _refresh_date_lock(self):
-        self._set_log_date_locked(self._dates_from_list or self._answers_only)
+        self._set_log_date_locked(self._dates_from_list or self._answers_only or self._run_locked)
+
+    def _set_run_locked(self, locked: bool):
+        """While an operation runs its settings cannot change (the run works on a copy taken at the start, so changing
+        them would only mislead). Greyed out: log type / date / text, mode, filters, answer mode, upload options,
+        account pickers. The code boxes and the import buttons stay usable to prepare the next run."""
+        if locked == self._run_locked:
+            return
+        self._run_locked = locked
+        state = "disabled" if locked else "normal"
+        self.logger_mode_seg.configure(state=state)
+        self.seg_answers.configure(state=state)
+        # headings follow their controls (greyed while locked, like "Send only" does for the log fields)
+        muted_or_normal = theme.TEXT_MUTED if locked else theme.TEXT_PRIMARY
+        for lbl in (self.lbl_logger_action, self.lbl_cache_types, self.lbl_coords_data, self.lbl_coords_types):
+            lbl.configure(text_color=muted_or_normal)
+        self._refresh_answers_label()
+        self.filter_bar_logger.set_locked(locked)
+        self._apply_field_lock()
+        # coordinate upload tab
+        for w in (self.chk_upload_coords, self.chk_upload_notes):
+            w.configure(state=state)
+        self.filter_bar_coords.set_locked(locked)
+        self.picker_coords_accounts.set_enabled(not locked)
+        self.picker_ignore_accounts.set_enabled(not locked)
+        self.chk_ignore_empty_source.configure(state=state)
+        if locked:
+            self.lbl_coords_mode.configure(text_color=theme.TEXT_MUTED)
+            self.rad_coords_overwrite.configure(state="disabled")
+            self.rad_coords_unmodified.configure(state="disabled")
+        else:
+            self._on_coords_options_changed()          # radio buttons follow the two checkboxes again
 
     @staticmethod
     def _set_entry_text(entry, text: str):
@@ -944,6 +1003,10 @@ class UltimateApp:
 
         self.txt_ignore_codes = ctk.CTkTextbox(box, height=160, wrap="word")
         self.txt_ignore_codes.pack(fill="both", expand=True, padx=14, pady=4)
+
+        self.picker_ignore_accounts = AccountPicker(
+            box, tr("Also for accounts:"))
+        self.picker_ignore_accounts.pack(fill="x", padx=14, pady=(6, 0))
 
         btn_row = ctk.CTkFrame(box, fg_color="transparent")
         btn_row.pack(fill="x", padx=14, pady=8)
@@ -1862,6 +1925,7 @@ class UltimateApp:
         if not acc:
             return
         self.log(f"Switched account to '{acc.username}'.", "info")
+        self._refresh_account_pickers(acc.username)
 
         def worker():
             self.root.after(0, lambda: self._update_status_badge(None, tr("● Connecting as {username}...", username=acc.username)))
@@ -1948,7 +2012,7 @@ class UltimateApp:
 
         self.loaded_waypoints = list(all_waypoints_map.values())
 
-        f_cfg = self.config.filters
+        f_cfg = self.config.coords_filters
         if f_cfg.has_any_enabled:
             orig_count = len(self.loaded_waypoints)
             self.loaded_waypoints = [
@@ -2074,10 +2138,18 @@ class UltimateApp:
         if not upload_coords and not upload_notes:
             messagebox.showwarning(tr("Upload"), tr("Please select at least one item to upload (Coordinates or Personal notes)."), parent=self.root)
             return
-        if self.is_running:
+        if self._refuse_start():
             return
 
-        self.is_running = True
+        extras = [] if resume else self._extra_accounts(self.picker_coords_accounts)
+        if resume and self.picker_coords_accounts.selected():
+            self.log("Resuming covers only the account the upload was started for; the other ticked accounts are not included.", "info")
+        if extras and not messagebox.askyesno(
+                tr("Upload"), tr("Upload data of {count} caches?", count=len(self.loaded_waypoints)) + self._accounts_confirm_text(extras),
+                parent=self.root):
+            return
+
+        self._begin_run("Coordinates upload")
         self.btn_coords_start.configure(state="disabled")
         self.btn_coords_pause.configure(state="normal", text=PAUSE_ICON)
         self.btn_coords_stop.configure(state="normal")
@@ -2088,6 +2160,7 @@ class UltimateApp:
 
         mode = self.coords_mode_var.get()
         source_path = self.coords_path_entry.get().strip()
+        waypoints = list(self.loaded_waypoints)      # snapshot: loading another file meanwhile must not change this run
         uploader = CoordinateUploader(
             self.client,
             self.safety,
@@ -2095,24 +2168,33 @@ class UltimateApp:
             geodeep_config=self.config.geodeep_notes
         )
 
-        def on_progress(idx, total, pct, eta, item):
-            self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"Uploading {item.gccode}"))
-
         def worker():
             try:
-                f_cfg = copy.deepcopy(self.config.filters)  # snapshot: toggling icons mid-run must not change this run
-                res = uploader.run(
-                    self.loaded_waypoints,
-                    mode=mode,
-                    upload_coords=upload_coords,
-                    upload_notes=upload_notes,
-                    on_progress=on_progress,
-                    on_log=self.log,
-                    source_file_path=source_path,
-                    resume=resume,
-                    filters=f_cfg,
-                    geodeep_config=self.config.geodeep_notes
-                )
+                f_cfg = copy.deepcopy(self.config.coords_filters)  # snapshot: toggling icons mid-run must not change this run
+
+                def run_one(client, username, is_primary):
+                    label = f"[{username}] " if extras else ""
+
+                    def on_progress(idx, total, pct, eta, item):
+                        self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"{label}Uploading {item.gccode}"))
+                    # other accounts: own throw-away client, no checkpoint (only the first account can be resumed)
+                    up = uploader if is_primary else CoordinateUploader(
+                        client, self.safety, checkpoint_manager=None, geodeep_config=self.config.geodeep_notes)
+                    return up.run(
+                        waypoints,
+                        mode=mode,
+                        upload_coords=upload_coords,
+                        upload_notes=upload_notes,
+                        on_progress=on_progress,
+                        on_log=self.log,
+                        source_file_path=source_path,
+                        resume=resume and is_primary,
+                        filters=f_cfg,
+                        geodeep_config=self.config.geodeep_notes
+                    )
+
+                res = run_on_accounts(self.client, self._active_username(), extras, self.safety, run_one, self.log,
+                                      item_count=len(waypoints))
                 self.root.after(0, self._reset_controls)
                 self.root.after(0, lambda: self._on_operation_done("Coordinates upload", res))
             except Exception as e:
@@ -2448,7 +2530,7 @@ class UltimateApp:
                 "keep_type": keep_type, "keep_text": keep_text, "keep_date": keep_date}
 
     def _start_bulk_logging(self, resume: bool = False):
-        if self.is_running:
+        if self._refuse_start():
             return
 
         mode = self.logger_mode_var.get() if hasattr(self, "logger_mode_var") else "CREATE"
@@ -2458,7 +2540,7 @@ class UltimateApp:
             fields = self._read_edit_fields()
             if fields is None:
                 return
-            self.is_running = True
+            self._begin_run("Send drafts")
             self.btn_log_start.configure(state="disabled")
             self.btn_log_pause.configure(state="normal", text=PAUSE_ICON)
             self.btn_log_stop.configure(state="normal")
@@ -2524,7 +2606,7 @@ class UltimateApp:
             ):
                 return
 
-            self.is_running = True
+            self._begin_run("Delete logs")
             self.btn_log_start.configure(state="disabled")
             self.progress_bar.set(0)
 
@@ -2564,7 +2646,7 @@ class UltimateApp:
             type_key, date_str, log_text = fields["type_key"], fields["date_str"], fields["log_text"]
             keep_type, keep_text, keep_date = fields["keep_type"], fields["keep_text"], fields["keep_date"]
 
-            self.is_running = True
+            self._begin_run("Edit logs")
             self.btn_log_start.configure(state="disabled")
             self.progress_bar.set(0)
 
@@ -2624,7 +2706,7 @@ class UltimateApp:
         if hasattr(self, "frame_resume_logging"):
             self.frame_resume_logging.pack_forget()
 
-        self.is_running = True
+        self._begin_run("Bulk logging")
         self.btn_log_start.configure(state="disabled")
         self.btn_log_pause.configure(state="normal", text=PAUSE_ICON)
         self.btn_log_stop.configure(state="normal")
@@ -2955,7 +3037,7 @@ class UltimateApp:
         messagebox.showinfo(tr("Caches loaded"), tr("Loaded {count} caches into the GC codes box.", count=len(codes)), parent=self.root)
 
     def _start_bulk_ignore(self):
-        if self.is_running:
+        if self._refuse_start():
             return
         raw = self.txt_ignore_codes.get("1.0", "end").strip()
         codes = extract_gc_codes_from_string(raw)
@@ -2966,20 +3048,26 @@ class UltimateApp:
         remove_from_list = self.var_empty_source_list.get()
         source_list = self.ignore_source_list_code
         confirm_extra = f"\n(Items will also be removed from list {source_list})" if remove_from_list and source_list else ""
+        extras = self._extra_accounts(self.picker_ignore_accounts)
+        confirm_extra += self._accounts_confirm_text(extras)
         if not messagebox.askyesno(tr("Confirm"), tr("Add {count} caches to Ignore list?{confirm_extra}", count=len(codes), confirm_extra=confirm_extra), parent=self.root):
             return
 
-        self.is_running = True
+        self._begin_run("Ignore list")
         logger = CacheLogger(self.client, self.safety)
 
         def worker():
             try:
-                res = logger.run_ignore(
-                    codes,
-                    on_log=self.log,
-                    source_list_code=source_list,
-                    remove_from_source_list=remove_from_list
-                )
+                def run_one(client, username, is_primary):
+                    # the source list is a list of the active account: it is only emptied there
+                    return (logger if is_primary else CacheLogger(client, self.safety)).run_ignore(
+                        codes,
+                        on_log=self.log,
+                        source_list_code=source_list if is_primary else None,
+                        remove_from_source_list=remove_from_list and is_primary
+                    )
+                res = run_on_accounts(self.client, self._active_username(), extras, self.safety, run_one, self.log,
+                                      item_count=len(codes))
                 self.root.after(0, self._reset_controls)
                 self.root.after(0, lambda: self._on_operation_done("Ignore list", res))
             except Exception as e:
@@ -2993,7 +3081,7 @@ class UltimateApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _start_bulk_unignore(self):
-        if self.is_running:
+        if self._refuse_start():
             return
         raw = self.txt_ignore_codes.get("1.0", "end").strip()
         codes = extract_gc_codes_from_string(raw)
@@ -3001,15 +3089,19 @@ class UltimateApp:
             messagebox.showwarning(tr("Un-ignore"), tr("No GC codes found to un-ignore."), parent=self.root)
             return
 
-        if not messagebox.askyesno(tr("Confirm"), tr("Remove {count} caches from Ignore list (un-ignore)?", count=len(codes)), parent=self.root):
+        extras = self._extra_accounts(self.picker_ignore_accounts)
+        if not messagebox.askyesno(tr("Confirm"), tr("Remove {count} caches from Ignore list (un-ignore)?", count=len(codes)) + self._accounts_confirm_text(extras), parent=self.root):
             return
 
-        self.is_running = True
+        self._begin_run("Un-ignore list")
         logger = CacheLogger(self.client, self.safety)
 
         def worker():
             try:
-                res = logger.run_unignore(codes, on_log=self.log)
+                def run_one(client, username, is_primary):
+                    return (logger if is_primary else CacheLogger(client, self.safety)).run_unignore(codes, on_log=self.log)
+                res = run_on_accounts(self.client, self._active_username(), extras, self.safety, run_one, self.log,
+                                      item_count=len(codes))
                 self.root.after(0, self._reset_controls)
                 self.root.after(0, lambda: self._on_operation_done("Un-ignore list", res))
             except Exception as e:
@@ -3212,6 +3304,30 @@ class UltimateApp:
         self._refresh_accounts_view()
         self._refresh_header_combo()
 
+    def _active_username(self) -> str:
+        """Account the app is working as (header combo), used to leave it out of the 'also for accounts' pickers."""
+        user = getattr(self.client, "logged_in_username", "") if getattr(self, "client", None) else ""
+        return user or (self.acc_combo.get() if hasattr(self, "acc_combo") else "")
+
+    def _refresh_account_pickers(self, active: Optional[str] = None):
+        active = active if active is not None else self._active_username()
+        for name in ("picker_coords_accounts", "picker_ignore_accounts"):
+            picker = getattr(self, name, None)
+            if picker is not None:
+                picker.refresh(self.config.accounts, active)
+
+    def _extra_accounts(self, picker: "AccountPicker") -> list:
+        """Accounts ticked in a picker (never the active one)."""
+        active = self._active_username().lower()
+        accounts = [self.config_mgr.get_account_by_username(n) for n in picker.selected()]
+        return [a for a in accounts if a and a.username.lower() != active]
+
+    def _accounts_confirm_text(self, extras: list) -> str:
+        if not extras:
+            return ""
+        names = ", ".join([self._active_username()] + [a.username for a in extras])
+        return "\n\n" + tr("Accounts: {names}", names=names)
+
     def _refresh_header_combo(self):
         accs_with_pwd = [a for a in self.config.accounts if a.password]
         if accs_with_pwd:
@@ -3228,6 +3344,7 @@ class UltimateApp:
                 self.acc_combo.set(def_acc.username)
             elif names:
                 self.acc_combo.set(names[0])
+        self._refresh_account_pickers(self.acc_combo.get())
 
     def _refresh_templates_view(self):
         for widget in self.tmpl_display_frame.winfo_children():
@@ -3905,8 +4022,13 @@ class UltimateApp:
         if show:
             aw = self.answer_window
             gc = aw.data.get("gccode", "")
-            self.banner_answers.set_text(
-                tr("Answer to owner pending: {gc}", gc=gc) if aw.pending else tr("Auto-sending answers to cache owners..."))
+            waiting_for_you = aw.pending and not aw.auto_running
+            text = tr("Answer to owner pending: {gc}", gc=gc) if waiting_for_you else tr("Auto-sending answers to cache owners...")
+            counter = aw.progress_text()
+            left = aw.remaining()
+            if counter and left is not None:
+                counter += f" ({tr('{left} more to come', left=left)})"
+            self.banner_answers.set_text(f"{text}   {counter}" if counter else text)
             if not self.banner_answers.winfo_ismapped():
                 self.banner_answers.pack(fill="x", pady=6, padx=6, before=self.btn_log_start.master)
         else:
@@ -3933,6 +4055,10 @@ class UltimateApp:
         self.config_mgr.save()
         if hasattr(self, "seg_answers"):
             self._update_answer_mode_ui()         # the Send answers row follows the EarthCache / Virtual icons
+
+    def _on_coords_filter_changed(self):
+        self.filter_bar_coords.refresh()
+        self.config_mgr.save()
 
     def _on_toggle_geodeep_notes(self):
         self.config.geodeep_notes.include_date = self.var_geodeep_date.get()
@@ -4063,6 +4189,24 @@ class UltimateApp:
     # --------------------------------------------------------------------------
     # Progress & Operation Controls
     # --------------------------------------------------------------------------
+
+    def _begin_run(self, name: str) -> None:
+        self.is_running = True
+        self.running_op = name
+        self._set_run_locked(True)
+
+    def _refuse_start(self) -> bool:
+        """Only one operation runs at a time. When one is already active (even paused), say so instead of ignoring the
+        click: the start buttons of the other tabs look clickable."""
+        if not self.is_running:
+            return False
+        op = tr(self.running_op) if self.running_op else tr("Another operation")
+        if self.safety.is_paused:
+            text = tr("Operation paused: {op}. Stop it first (the red stop button), then start this one.", op=op)
+        else:
+            text = tr("Operation in progress: {op}. Wait for it to finish or stop it first (the red stop button).", op=op)
+        messagebox.showinfo(tr("Another operation is active"), text, parent=self.root)
+        return True
 
     def _toggle_pause(self):
         if self.safety.is_paused:
@@ -4202,6 +4346,7 @@ class UltimateApp:
 
     def _reset_controls(self):
         self.is_running = False
+        self._set_run_locked(False)
         self._flush_log_buffer()
         if hasattr(self, "btn_coords_start"):
             self.btn_coords_start.configure(state="normal")

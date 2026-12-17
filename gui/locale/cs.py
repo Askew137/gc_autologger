@@ -288,6 +288,31 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    "+ Add accounts": "+ Přidat účty",
+})
+
+CATALOG.update({
+    "Also upload for accounts:": "Nahrát i pro účty:",
+    "Also for accounts:": "I pro účty:",
+    "(add another account with a password in Config & accounts)": "(přidejte další účet s heslem v Nastavení a účty)",
+    "Upload data of {count} caches?": "Nahrát data {count} keší?",
+    "Accounts: {names}": "Účty: {names}",
+})
+
+CATALOG.update({
+    "Answer {n} of {total}": "Odpověď {n} z {total}",
+    "Answer {n}": "Odpověď č. {n}",
+    "{left} more to come": "zbývá {left}",
+    "auto-sending": "odesílá se automaticky",
+    "auto-sending, waiting for the next cache...": "odesílá se automaticky, čeká se na další keš...",
+    "waiting for the next cache...": "čeká se na další keš...",
+    "Another operation": "Jiná operace",
+    "Another operation is active": "Jiná operace už běží",
+    "Operation paused: {op}. Stop it first (the red stop button), then start this one.": "Pozastavená operace: {op}. Nejdřív ji zastavte (červené tlačítko stop), potom spusťte tuto.",
+    "Operation in progress: {op}. Wait for it to finish or stop it first (the red stop button).": "Právě běží operace: {op}. Počkejte, až skončí, nebo ji nejdřív zastavte (červené tlačítko stop).",
+})
+
+CATALOG.update({
     "Import from GPX": "Import z GPX",
     "Import from List": "Import ze seznamu",
     "Clear codes": "Vymazat",
@@ -529,8 +554,8 @@ HELP.update({
         "Zhasnutá ikona – keše tohoto typu se PŘESKOČÍ.\n\n"
         "Ikony (zleva doprava): Tradiční, Multi-cache, Mystery, Letterbox, Wherigo, EarthCache, nefyzické keše "
         "(Virtual, Locationless, Webcam), Eventy (Event, CITO, Mega, Giga, ...).\n\n"
-        "„Vybrat vše“ rozsvítí všechny ikony, „Zrušit vše“ je všechny zhasne. Filtr platí pro vytváření, úpravu "
-        "i mazání logů, nahrávání souřadnic a Kopírování uživatele.\n\n"
+        "„Vybrat vše“ rozsvítí všechny ikony, „Zrušit vše“ je všechny zhasne. Filtr na záložce Hromadné logování platí pro vytváření, "
+        "úpravu i mazání logů, odesílání konceptů a Kopírování uživatele. Nahrávání souřadnic má vlastní filtr.\n\n"
         "Typ se vezme ze souboru GPX, pokud ho obsahuje, jinak se zjistí na Geocaching.com (jeden dodatečný "
         "požadavek na keš). Keš, jejíž typ nelze určit, se nikdy nepřeskočí.",
     ),

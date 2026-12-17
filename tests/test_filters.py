@@ -80,3 +80,20 @@ def test_filters_survive_a_config_round_trip():
     f = only("earth")
     again = FilterConfig.from_dict(f.to_dict())
     assert again.excluded_types == f.excluded_types
+
+
+def test_coordinate_upload_has_its_own_filter(tmp_path):
+    import json
+    from core.config import ConfigManager
+    cfg_file = tmp_path / "config.json"
+    # config.json from before the coordinate filter existed: it starts with a copy of the shared filter
+    cfg_file.write_text(json.dumps({"filters": {"excluded_types": ["earth", "events"]}}), encoding="utf-8")
+    mgr = ConfigManager(str(tmp_path))
+    assert mgr.config.coords_filters.excluded_types == ["earth", "events"]
+    # from then on they are independent, and both are saved
+    mgr.config.coords_filters.set_group_excluded("earth", False)
+    mgr.config.filters.set_group_excluded("traditional", True)
+    mgr.save()
+    again = ConfigManager(str(tmp_path)).config
+    assert again.coords_filters.excluded_types == ["events"]
+    assert again.filters.excluded_types == ["traditional", "earth", "events"] or set(again.filters.excluded_types) == {"traditional", "earth", "events"}

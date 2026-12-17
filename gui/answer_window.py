@@ -6,10 +6,13 @@ sends or skips the answer. The window can be closed at any time without losing t
 pending, `on_pending_changed(True)` lets the main window show an "Answer pending" button, and reopen() brings the
 window back. Only Send / Skip (or Stop of the whole run) finishes a request.
 
-Auto-send (checkbox, always off at the start of a run): ticking it only arms it. The current answer is still sent by
-your own click on Send; every following answer is then sent without a click, but only after the answers are filled
-in (for AI: after the AI has produced them). If there is
-nothing to send, or the AI fails, auto-send switches itself off and the window waits for the user.
+Auto-send (checkbox, always off at the start of a run): ticking it the first time only arms it. The current answer
+is still sent by your own click on Send; every following answer is then sent without a click, but only after the
+answers are filled in (for AI: after the AI has produced them). While auto-send is on the window stays open and shows
+each answer as it goes by, with "answer N of M"; "Hide" (or closing it) tucks it away, the main window keeps a banner
+with the counter and a button that brings it back. Unticking and ticking again later in the run sends the answer that
+is waiting right away. If there is nothing to send, or the AI fails, auto-send switches itself off and the window
+waits for the user.
 """
 
 from __future__ import annotations
@@ -53,6 +56,9 @@ class AnswerWindow:
         self._placed = False                              # centred over the main window at least once
         self.assistant_override: Optional[str] = None     # AI assistant picked here; lasts until the run ends
         self._busy = False
+        self._auto_used = False          # auto-send has already sent an answer in this run
+        self.answer_number = 0           # position of the current request in the run (1-based)
+        self.answers_total: Optional[int] = None
         self._auto_var: Optional[ctk.BooleanVar] = None
         self._event = threading.Event()
         self._result: Tuple[str, str, str] = ("SKIP", "", "")
@@ -75,6 +81,9 @@ class AnswerWindow:
         """Run finished: hide the window, forget the request and switch auto-send off for the next run."""
         self.pending = False
         self.auto_send = False
+        self._auto_used = False
+        self.answer_number = 0
+        self.answers_total = None
         self.assistant_override = None                 # the next run starts with the default assistant again
         self.source = None                             # ... and with the default answer source
         if self._auto_var is not None:
@@ -84,8 +93,43 @@ class AnswerWindow:
         if self.win is not None and self.win.winfo_exists():
             self.win.withdraw()
 
+    @property
+    def auto_running(self) -> bool:
+        """Auto-send is on and has already sent an answer by itself (not merely armed)."""
+        return self.auto_send and self._auto_used
+
+    def progress_text(self) -> str:
+        """'Answer 3 of 12' (the total is an upper bound: caches skipped by the type filter are counted)."""
+        if not self.answer_number:
+            return ""
+        total = self.answers_total
+        if total and total >= self.answer_number:
+            return tr("Answer {n} of {total}", n=self.answer_number, total=total)
+        return tr("Answer {n}", n=self.answer_number)
+
+    def remaining(self) -> Optional[int]:
+        """How many answers are still to come after the current one (None when that is not known)."""
+        if self.answers_total is None or not self.answer_number:
+            return None
+        return max(0, self.answers_total - self.answer_number)
+
+    def _update_status(self) -> None:
+        """Counter line in the window header."""
+        if self.win is None or not self.win.winfo_exists():
+            return
+        parts = [self.progress_text()]
+        left = self.remaining()
+        if left is not None and self.answer_number:
+            parts.append(tr("{left} more to come", left=left))
+        if self.auto_send:
+            parts.append(tr("auto-sending") if self.pending else tr("auto-sending, waiting for the next cache..."))
+        elif not self.pending:
+            parts.append(tr("waiting for the next cache..."))
+        self.lbl_status.configure(text="  ·  ".join(p for p in parts if p))
+
     def _notify(self) -> None:
         """Tell the main window whether it should show the 'answer pending / auto-send' button."""
+        self._update_status()
         self._on_pending_changed(self.pending or self.auto_send)
 
     # ------------------------------------------------------------------ window
@@ -144,6 +188,8 @@ class AnswerWindow:
         ctk.CTkLabel(row2, text=tr("Owner"), font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED).pack(side="left", padx=(0, 8))
         self.lbl_owner = self._link(row2, size=12)
         self.lbl_owner.pack(side="left")
+        self.lbl_status = ctk.CTkLabel(row2, text="", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED, anchor="e")
+        self.lbl_status.pack(side="right")
 
         # --- footer first (pack order: bottom parts before the expanding body)
         footer = ctk.CTkFrame(win, fg_color="transparent")
@@ -156,6 +202,9 @@ class AnswerWindow:
             footer, text=tr("Copy listing"), width=110, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
             command=self._copy_listing)
         self.btn_copy.pack(side="left", padx=(8, 0))
+        self.btn_hide = ctk.CTkButton(
+            footer, text=tr("Hide"), width=80, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER, command=self._hide)
+        self.btn_hide.pack(side="left", padx=(8, 0))
         self._auto_var = ctk.BooleanVar(value=False)
         self.chk_auto = ctk.CTkCheckBox(
             footer, text=tr("Auto-send"), variable=self._auto_var, command=self._on_auto_toggled,
@@ -272,6 +321,8 @@ class AnswerWindow:
             self._build()
         self.data = payload
         self._send_log = send_log
+        self.answer_number = int(payload.get("answer_number") or (self.answer_number + 1))
+        self.answers_total = payload.get("answers_total")
         gc = payload.get("gccode", "")
         owner = payload.get("owner_name", "")
         owner_guid = payload.get("owner_guid", "")
@@ -465,13 +516,17 @@ class AnswerWindow:
         if self.win is not None and self.win.winfo_exists():
             for b in (self.btn_send, self.btn_skip):      # nothing to answer until the next request arrives
                 b.configure(state="disabled")
-            self.win.withdraw()
+            if not self.auto_send:                        # during auto-send the window stays (until you hide it)
+                self.win.withdraw()
+        self._update_status()
         self._event.set()
 
     # ------------------------------------------------------------------ auto-send
     def _on_auto_toggled(self) -> None:
         self.auto_send = bool(self._auto_var.get())
-        self._notify()          # ticking only arms it: the current answer still waits for your click on Send
+        self._notify()          # the first tick of a run only arms it: that answer still waits for your click on Send
+        if self.auto_send and self._auto_used:
+            self._schedule_auto()      # ... but after auto-send has been running, ticking it again carries on at once
 
     def _schedule_auto(self) -> None:
         """If auto-send is on and the answer is ready (not while the AI is still generating), send it right away."""
@@ -480,6 +535,7 @@ class AnswerWindow:
         if not self.txt_answers.get("1.0", "end").strip():
             self._auto_abort("there are no answers to send")
             return
+        self._auto_used = True
         self._send()
 
     def _auto_abort(self, reason: str) -> None:

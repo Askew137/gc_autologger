@@ -288,6 +288,31 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    "+ Add accounts": "+ Konten hinzufügen",
+})
+
+CATALOG.update({
+    "Also upload for accounts:": "Auch hochladen für Konten:",
+    "Also for accounts:": "Auch für Konten:",
+    "(add another account with a password in Config & accounts)": "(weiteres Konto mit Passwort unter Einstellungen & Konten hinzufügen)",
+    "Upload data of {count} caches?": "Daten von {count} Caches hochladen?",
+    "Accounts: {names}": "Konten: {names}",
+})
+
+CATALOG.update({
+    "Answer {n} of {total}": "Antwort {n} von {total}",
+    "Answer {n}": "Antwort Nr. {n}",
+    "{left} more to come": "noch {left}",
+    "auto-sending": "wird automatisch gesendet",
+    "auto-sending, waiting for the next cache...": "wird automatisch gesendet, wartet auf den nächsten Cache...",
+    "waiting for the next cache...": "wartet auf den nächsten Cache...",
+    "Another operation": "Ein anderer Vorgang",
+    "Another operation is active": "Ein anderer Vorgang läuft",
+    "Operation paused: {op}. Stop it first (the red stop button), then start this one.": "Pausierter Vorgang: {op}. Beenden Sie ihn zuerst (roter Stopp-Knopf), starten Sie dann diesen.",
+    "Operation in progress: {op}. Wait for it to finish or stop it first (the red stop button).": "Laufender Vorgang: {op}. Warten Sie, bis er fertig ist, oder stoppen Sie ihn zuerst (roter Stopp-Knopf).",
+})
+
+CATALOG.update({
     "Import from GPX": "GPX-Import",
     "Import from List": "Listen-Import",
     "Clear codes": "Leeren",
@@ -534,8 +559,8 @@ HELP.update({
         "Dunkles Symbol – Caches dieses Typs werden ÜBERSPRUNGEN.\n\n"
         "Symbole (von links nach rechts): Traditional, Multi-Cache, Mystery, Letterbox, Wherigo, EarthCache, nicht physische "
         "Caches (Virtual, Locationless, Webcam), Events (Event, CITO, Mega, Giga, ...).\n\n"
-        "„Alle auswählen“ lässt alle Symbole leuchten, „Alle abwählen“ dunkelt alle ab. Der Filter gilt für das "
-        "Erstellen, Bearbeiten und Löschen von Logs, den Koordinaten-Upload und „Benutzer kopieren“.\n\n"
+        "„Alle auswählen“ lässt alle Symbole leuchten, „Alle abwählen“ dunkelt alle ab. Der Filter im Tab Logging gilt für das "
+        "Erstellen, Bearbeiten und Löschen von Logs, das Senden von Entwürfen und „Benutzer kopieren“. Der Koordinaten-Upload hat einen eigenen Filter.\n\n"
         "Der Typ stammt aus der GPX-Datei, falls sie einen enthält, sonst wird er auf Geocaching.com nachgeschlagen "
         "(eine zusätzliche Anfrage pro Cache). Ein Cache, dessen Typ nicht bestimmt werden kann, wird nie übersprungen.",
     ),

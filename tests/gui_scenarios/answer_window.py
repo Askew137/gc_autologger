@@ -9,6 +9,7 @@ def main(app):
     wait_for(app, lambda: aw.pending, what="pending answer")
     pump(app, 0.3)
     check(bool(aw.win.winfo_ismapped()), "window opens for the request")
+    wait_for(app, lambda: app.btn_open_answers.winfo_ismapped(), timeout=3, what="'open answer window' button")
     check(bool(app.btn_open_answers.winfo_ismapped()), "'open answer window' button is shown")
 
     aw._hide(); pump(app, 0.3)

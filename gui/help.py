@@ -128,8 +128,8 @@ HELP_TEXTS = {
         "Dark icon – caches of this type are SKIPPED.\n\n"
         "Icons (left to right): Traditional, Multi-cache, Mystery, Letterbox, Wherigo, EarthCache, "
         "Non-physical caches (Virtual, Locationless, Webcam), Events (Event, CITO, Mega, Giga, ...).\n\n"
-        "\"Select all\" lights every icon, \"Clear all\" darkens them all. The filter applies to creating, editing and deleting logs, "
-        "coordinate upload and Copy user.\n\n"
+        "\"Select all\" lights every icon, \"Clear all\" darkens them all. The filter on the Logging tab applies to creating, editing and deleting logs, "
+        "sending drafts and Copy user. The coordinate upload tab has its own filter.\n\n"
         "The type comes from the GPX file when it has one, otherwise it is looked up on Geocaching.com "
         "(one extra request per cache). A cache whose type cannot be determined is never skipped.",
     ),

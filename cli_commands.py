@@ -287,7 +287,7 @@ def _codes_from_list(client, ref: str) -> List[str]:
     return [c["referenceCode"] for c in caches if c.get("referenceCode")]
 
 
-def build_filters(args, config):
+def build_filters(args, config, coords: bool = False):
     import copy
     from core.cache_types import GROUP_KEYS
     from core.config import FilterConfig
@@ -302,7 +302,7 @@ def build_filters(args, config):
         for k in wanted:
             f.set_group_excluded(k, True)
         return f
-    return copy.deepcopy(config.filters)
+    return copy.deepcopy(config.coords_filters if coords else config.filters)
 
 
 # ------------------------------------------------------------------------------------------------ session
@@ -600,7 +600,7 @@ def cmd_coords(args, out: Out) -> int:
     confirm(args, out, f"Upload coordinates/notes of {len(items)} cache(s) (mode: {args.mode})")
     res = CoordinateUploader(sess.client, sess.safety, checkpoint_manager=None, geodeep_config=sess.config.geodeep_notes).run(
         items, mode=mode, upload_coords=not args.no_coords, upload_notes=not args.no_notes, on_log=out.log,
-        source_file_path=args.file[0], filters=build_filters(args, sess.config), geodeep_config=sess.config.geodeep_notes)
+        source_file_path=args.file[0], filters=build_filters(args, sess.config, coords=True), geodeep_config=sess.config.geodeep_notes)
     return _summary(out, "coords", res, args.dry_run)
 
 

@@ -95,6 +95,8 @@ class CacheLogger:
     def __init__(self, client: GeocachingClient, safety: SafetyManager):
         self.client = client
         self.safety = safety
+        self.answers_total: Optional[int] = None     # caches that need answers in this run (known once they were sorted)
+        self.answers_asked = 0                       # answer requests handed to the user so far
 
     def _record_item_eta(self, processed_times: List[float], item_start: float, remaining_items: int) -> float:
         """Store how long the item took and estimate the remaining time (rolling average of 10 + pacing delay)."""
@@ -121,6 +123,7 @@ class CacheLogger:
         log("Checking cache types: caches that need answers go first...", "info")
         flags = [bool(self._answer_cache_type(code_of(i), draft_of(i) if draft_of else None)) for i in items]
         first = [i for i, f in zip(items, flags) if f]
+        self.answers_total = len(first)
         if first and len(first) < len(items):
             log(f"{len(first)} cache(s) that need answers (EarthCache / Virtual Cache) are processed first.", "info")
         return first + [i for i, f in zip(items, flags) if not f]
@@ -171,6 +174,7 @@ class CacheLogger:
         owner_name = page_data.get("owner_name", "")
         cache_name = page_data.get("cache_name") or draft.get("geocacheName", gc_code)
 
+        self.answers_asked += 1
         action, final_answers, chosen_tmpl_name = on_ask_answer({
             "draft": draft,
             "gccode": gc_code,
@@ -183,6 +187,8 @@ class CacheLogger:
             "listing": page_data.get("listing_text", ""),
             "default_template_name": selected_template_name,
             "default_source": default_answer_source,
+            "answer_number": self.answers_asked,          # 1-based position of this request in the run
+            "answers_total": self.answers_total,          # caches needing answers (upper bound: filtered ones count); None = unknown
         })
 
         if action == "STOP" or self.safety.is_cancelled:
@@ -306,7 +312,7 @@ class CacheLogger:
         if hasattr(self.client, "clear_cache_details"):
             self.client.clear_cache_details()
 
-        if answering and answer_mode == "log":
+        if answering:
             clean_codes = self._answers_first(clean_codes, lambda c: c, log)
 
         start_time = time.time()
@@ -522,7 +528,7 @@ class CacheLogger:
             log("Session is invalid. Please log in first.", "error")
             return {"total": total, "success": 0, "failed": total, "failed_items": []}
 
-        if answering and answer_mode == "log":
+        if answering:
             gc_codes = self._answers_first(list(gc_codes), lambda c: c.strip().upper(), log)
 
         start_time = time.time()
@@ -1021,7 +1027,7 @@ class CacheLogger:
             return {"total": 0, "success": 0, "failed": 0, "failed_items": [], "cancelled": False, "elapsed_seconds": 0.0}
 
         log(f"Found {total} concept(s) waiting to be sent. Starting submission...", "info")
-        if answering and answer_mode == "log":
+        if answering:
             drafts = self._answers_first(drafts, lambda d: d.get("geocacheCode", ""), log, draft_of=lambda d: d)
 
         start_time = time.time()
