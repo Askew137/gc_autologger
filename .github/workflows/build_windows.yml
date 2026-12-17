@@ -53,7 +53,7 @@ jobs:
 
       - name: Build Windows installer (Inno Setup)
         id: installer
-        # a failing installer must not block the portable .exe / .zip release
+        # a failing installer must not block the portable .exe release
         continue-on-error: true
         shell: pwsh
         run: |
@@ -63,20 +63,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist/GC_Autologger_Setup.exe")) { Write-Error "installer was not created"; exit 1 }
 
-      - name: Prepare release package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path "release_pkg" -Force
-          Copy-Item "dist/GC_Autologger.exe" -Destination "release_pkg/"
-          Copy-Item "config.example.json" -Destination "release_pkg/"
-          Copy-Item "README.md" -Destination "release_pkg/"
-          Compress-Archive -Path "release_pkg/*" -DestinationPath "GC_Autologger_Windows.zip"
-
       - name: Generate SHA-256 checksums
         shell: pwsh
         run: |
           # "<hash>  <file>" files; the in-app updater verifies the download against them
-          $files = @("dist/GC_Autologger.exe", "GC_Autologger_Windows.zip")
+          $files = @("dist/GC_Autologger.exe")
           if (Test-Path "dist/GC_Autologger_Setup.exe") { $files += "dist/GC_Autologger_Setup.exe" }
           foreach ($f in $files) {
             $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
@@ -91,10 +82,8 @@ jobs:
           path: |
             dist/GC_Autologger.exe
             dist/GC_Autologger_Setup.exe
-            GC_Autologger_Windows.zip
             GC_Autologger.exe.sha256
             GC_Autologger_Setup.exe.sha256
-            GC_Autologger_Windows.zip.sha256
           retention-days: 30
 
       - name: Create GitHub Release
@@ -104,10 +93,8 @@ jobs:
           files: |
             dist/GC_Autologger.exe
             dist/GC_Autologger_Setup.exe
-            GC_Autologger_Windows.zip
             GC_Autologger.exe.sha256
             GC_Autologger_Setup.exe.sha256
-            GC_Autologger_Windows.zip.sha256
           draft: false
           prerelease: false
           generate_release_notes: true

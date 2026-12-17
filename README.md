@@ -67,10 +67,9 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
 
 For Windows users, no Python installation or command-line setup is required:
 1. Go to [Releases](https://github.com/Askew137/gc_autologger/releases) (or the **Actions** tab for automated CI builds).
-2. Download and unpack `GC_Autologger_Windows.zip`.
-3. Double-click `GC_Autologger.exe` to launch the application.
+2. Download `GC_Autologger_Setup.exe` and run it: it shows the licence, offers a desktop shortcut and a Start-menu entry, installs for the current user (no admin rights needed, so in-app updates keep working) and can be removed from Windows "Apps & features".
 
-Prefer an installer? Download `GC_Autologger_Setup.exe` instead: it shows the licence, offers a desktop shortcut and a Start-menu entry, installs for the current user (no admin rights needed, so in-app updates keep working) and can be removed from Windows "Apps & features". The portable `.exe` / `.zip` stay available.
+Prefer no installation? Download the portable `GC_Autologger.exe` instead and double-click it.
 
 > **Note:** the optional browser fallback (CAPTCHA login, Copy User in password mode when direct HTTP fails) needs Playwright + Chromium, which are **not** bundled in the exe. The normal HTTP login and all other features work without it; for the browser fallback run the app from source.
 
