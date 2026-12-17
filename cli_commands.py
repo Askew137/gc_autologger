@@ -186,6 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-notes", action="store_true", help="do not upload personal notes")
     p.add_argument("--skip-types", metavar="GROUPS")
     p.add_argument("--all-types", action="store_true")
+    p.add_argument("--skip-archived", action="store_true", help="leave out caches the file marks as archived")
 
     p = sub.add_parser("lists", parents=[common], help="your bookmark lists (and the caches of one)")
     p.add_argument("--show", metavar="REF", help="list the caches of this list (name, code or URL)")
@@ -600,7 +601,8 @@ def cmd_coords(args, out: Out) -> int:
     confirm(args, out, f"Upload coordinates/notes of {len(items)} cache(s) (mode: {args.mode})")
     res = CoordinateUploader(sess.client, sess.safety, geodeep_config=sess.config.geodeep_notes).run(
         items, mode=mode, upload_coords=not args.no_coords, upload_notes=not args.no_notes, on_log=out.log,
-        source_file_path=args.file[0], filters=build_filters(args, sess.config, coords=True), geodeep_config=sess.config.geodeep_notes)
+        source_file_path=args.file[0], filters=build_filters(args, sess.config, coords=True), geodeep_config=sess.config.geodeep_notes,
+        skip_archived=args.skip_archived or sess.config.coords_skip_archived)
     return _summary(out, "coords", res, args.dry_run)
 
 

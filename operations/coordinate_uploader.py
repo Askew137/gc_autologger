@@ -9,7 +9,7 @@ Provides progress reporting, live ETA calculation, and safety pacing.
 import time
 from typing import List, Callable, Optional, Dict, Any
 from core.cache_types import classify
-from core.gpx_parser import WaypointItem, filter_geodeep_note
+from core.gpx_parser import WaypointItem, filter_geodeep_note, omit_archived
 from core.client import GeocachingClient
 from core.safety import SafetyManager
 from core.checkpoint import RunHandle
@@ -42,7 +42,8 @@ class CoordinateUploader:
         source_file_path: str = "",
         checkpoint: Optional[RunHandle] = None,
         filters: Optional[Any] = None,
-        geodeep_config: Optional[Any] = None
+        geodeep_config: Optional[Any] = None,
+        skip_archived: bool = False
     ) -> Dict[str, Any]:
         """
         Execute the upload process.
@@ -50,12 +51,17 @@ class CoordinateUploader:
         :param mode: OVERWRITE_ALL or UNMODIFIED_ONLY.
         :param upload_coords: Whether to upload geographic coordinates.
         :param upload_notes: Whether to upload personal cache notes.
+        :param skip_archived: leave out the caches the file marks as archived (before anything is counted or sent).
         :param on_progress: callback(current, total, percent, eta_seconds, item)
         :param on_log: callback(message, level='info'|'success'|'warning'|'error')
         :return: Summary dictionary with results.
         """
         self.safety.reset()
         g_cfg = geodeep_config or self.geodeep_config
+        if skip_archived:
+            items, omitted = omit_archived(items)
+            if omitted and on_log:
+                on_log(f"{omitted} archived caches left out.", "info")
         total = len(items)
         success_count = 0
         skipped_count = 0
@@ -103,7 +109,13 @@ class CoordinateUploader:
         sample_code = items[0].gccode if items else None
         token = self.client.get_verification_token(sample_gccode=sample_code)
         if not token:
-            log("Failed to acquire __RequestVerificationToken from server.", "error")
+            # pages without the token field = a session the server no longer accepts although it looks logged in
+            log("No token in the pages - logging in again...", "warning")
+            if self.client.ensure_valid_session(force=True):
+                token = self.client.get_verification_token(force_refresh=True, sample_gccode=sample_code)
+        if not token:
+            why = getattr(self.client, "last_token_problem", "")
+            log("Failed to acquire __RequestVerificationToken from server." + (f" ({why})" if why else ""), "error")
             return {
                 "total": total,
                 "success": 0,

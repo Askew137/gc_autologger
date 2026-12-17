@@ -37,7 +37,7 @@ from core.safety import SafetyManager
 from core.checkpoint import RunCheckpointManager, RunSession, KINDS
 from core.gpx_parser import (
     parse_file, parse_folder, extract_gc_codes_from_string, WaypointItem,
-    has_date_headers, parse_dated_codes, format_dated_codes,
+    has_date_headers, parse_dated_codes, format_dated_codes, omit_archived,
 )
 from core.ai_service import AiService
 from operations.coordinate_uploader import CoordinateUploader
@@ -505,10 +505,17 @@ class UltimateApp:
             self.coords_opt_frame, self.config.coords_filters, on_change=self._on_coords_filter_changed)
         self.filter_bar_coords.grid(row=3, column=1, columnspan=3, padx=10, pady=(0, 8), sticky="w")
 
-        # Row 4: the same upload for other saved accounts too, one after another
+        # Row 4: archived caches (the GPX says which ones are) are left out before anything is sent
+        self.var_coords_skip_archived = ctk.BooleanVar(value=self.config.coords_skip_archived)
+        self.chk_coords_skip_archived = ctk.CTkCheckBox(
+            self.coords_opt_frame, text=tr("Omit archived caches"), variable=self.var_coords_skip_archived,
+            command=self._on_coords_skip_archived_changed)
+        self.chk_coords_skip_archived.grid(row=4, column=1, columnspan=3, padx=10, pady=(0, 8), sticky="w")
+
+        # Row 5: the same upload for other saved accounts too, one after another
         self.picker_coords_accounts = AccountPicker(
             self.coords_opt_frame, tr("Also upload for accounts:"))
-        self.picker_coords_accounts.grid(row=4, column=0, columnspan=4, padx=10, pady=(0, 10), sticky="w")
+        self.picker_coords_accounts.grid(row=5, column=0, columnspan=4, padx=10, pady=(0, 10), sticky="w")
 
 
         # Summary / Queue label
@@ -954,7 +961,7 @@ class UltimateApp:
         self.filter_bar_logger.set_locked(locked)
         self._apply_field_lock()
         # coordinate upload tab
-        for w in (self.chk_upload_coords, self.chk_upload_notes):
+        for w in (self.chk_upload_coords, self.chk_upload_notes, self.chk_coords_skip_archived):
             w.configure(state=state)
         self.filter_bar_coords.set_locked(locked)
         self.picker_coords_accounts.set_enabled(not locked)
@@ -2028,29 +2035,47 @@ class UltimateApp:
             self.lbl_coords_summary.configure(text=tr("No files selected or path not found."), text_color=theme.ACCENT_RED)
             return
 
-        self.loaded_waypoints, loaded_sources = self._read_waypoints(files_to_load)
+        self._coords_parsed, loaded_sources = self._read_waypoints(files_to_load)
+        self._coords_src_label = loaded_sources[0] if len(loaded_sources) == 1 else f"{len(loaded_sources)} files"
+        self._apply_coords_filters(log_it=True)
 
+    def _apply_coords_filters(self, log_it: bool = False):
+        """loaded_waypoints = what was read from the files minus the cache types turned off and (when ticked) the
+        archived caches; the summary line says what was left out."""
+        parsed = list(getattr(self, "_coords_parsed", []) or [])
+        if not parsed:
+            return
+        waypoints = parsed
         f_cfg = self.config.coords_filters
+        by_type = 0
         if f_cfg.has_any_enabled:
-            orig_count = len(self.loaded_waypoints)
-            self.loaded_waypoints = [
-                w for w in self.loaded_waypoints
-                if not f_cfg.is_excluded(w.cache_type)
-            ]
-            omitted = orig_count - len(self.loaded_waypoints)
-            filter_msg = f" ({omitted} omitted by filter)" if omitted else ""
-        else:
-            filter_msg = ""
+            waypoints = [w for w in waypoints if not f_cfg.is_excluded(w.cache_type)]
+            by_type = len(parsed) - len(waypoints)
+        archived = 0
+        if self.config.coords_skip_archived:
+            waypoints, archived = omit_archived(waypoints)
+        self.loaded_waypoints = waypoints
 
-        count = len(self.loaded_waypoints)
-        modified_hints = sum(1 for w in self.loaded_waypoints if w.is_modified_hint)
-        notes_count = sum(1 for w in self.loaded_waypoints if getattr(w, "note", ""))
-        src_label = loaded_sources[0] if len(loaded_sources) == 1 else f"{len(loaded_sources)} files"
+        parts = []
+        if by_type:
+            parts.append(f"{by_type} omitted by filter")
+        if archived:
+            parts.append(f"{archived} archived omitted")
+        filter_msg = f" ({', '.join(parts)})" if parts else ""
+
+        count = len(waypoints)
+        notes_count = sum(1 for w in waypoints if getattr(w, "note", ""))
         self.lbl_coords_summary.configure(
             text=tr("Loaded {count} caches ({with_coords} with coords, {notes_count} with notes){filter_msg}.", count=count, with_coords=count, notes_count=notes_count, filter_msg=filter_msg),
             text_color=theme.ACCENT_GREEN if count > 0 else theme.TEXT_MUTED
         )
-        self.log(f"Loaded {count} waypoints from {src_label} ({notes_count} with notes){filter_msg}.", "info")
+        if log_it:
+            self.log(f"Loaded {count} waypoints from {self._coords_src_label} ({notes_count} with notes){filter_msg}.", "info")
+
+    def _on_coords_skip_archived_changed(self):
+        self.config.coords_skip_archived = bool(self.var_coords_skip_archived.get())
+        self.config_mgr.save()
+        self._apply_coords_filters()
 
     # --------------------------------------------------------------------------
     # Unfinished runs (stopped with Stop, or interrupted): one per kind, offered on the tab of that kind
@@ -2193,7 +2218,10 @@ class UltimateApp:
             upload_notes = bool(saved.get("upload_notes", self.var_upload_notes.get()))
             mode = saved.get("mode") or CoordinateUploader.MODE_OVERWRITE_ALL
             f_cfg = FilterConfig(excluded_types=list(saved.get("excluded_types", self.config.coords_filters.excluded_types)))
+            skip_archived = bool(saved.get("skip_archived"))
             waypoints = [w for w in self._read_waypoints(files)[0] if not f_cfg.is_excluded(w.cache_type)]
+            if skip_archived:
+                waypoints = omit_archived(waypoints)[0]
             source_path = saved.get("file_path", "")
             if not waypoints:
                 messagebox.showwarning(tr("Upload"), tr("No waypoints loaded. Choose a GPX file first."), parent=self.root)
@@ -2220,14 +2248,17 @@ class UltimateApp:
                 return
             mode = self.coords_mode_var.get()
             source_path = self.coords_path_entry.get().strip()
+            skip_archived = bool(self.config.coords_skip_archived)
             waypoints = list(self.loaded_waypoints)      # snapshot: loading another file meanwhile must not change this run
+            if skip_archived:
+                waypoints = omit_archived(waypoints)[0]
             f_cfg = copy.deepcopy(self.config.coords_filters)  # snapshot: toggling icons mid-run must not change this run
 
         session = RunSession(
             self.checkpoint_mgr, "coords", [w.gccode for w in waypoints], [active] + [a.username for a in extras],
             {"files": self._coords_source_files() if not resume else saved.get("files", []), "file_path": source_path,
              "mode": mode, "upload_coords": upload_coords, "upload_notes": upload_notes,
-             "excluded_types": list(f_cfg.excluded_types)}, resume=resume)
+             "excluded_types": list(f_cfg.excluded_types), "skip_archived": skip_archived}, resume=resume)
 
         self._begin_run("Coordinates upload")
         self.btn_coords_start.configure(state="disabled")
@@ -2255,7 +2286,8 @@ class UltimateApp:
                         source_file_path=source_path,
                         checkpoint=handle,
                         filters=f_cfg,
-                        geodeep_config=self.config.geodeep_notes
+                        geodeep_config=self.config.geodeep_notes,
+                        skip_archived=skip_archived
                     )
 
                 res = run_on_accounts(self.client, active, extras, self.safety, run_one, self.log,
@@ -4157,6 +4189,7 @@ class UltimateApp:
     def _on_coords_filter_changed(self):
         self.filter_bar_coords.refresh()
         self.config_mgr.save()
+        self._apply_coords_filters()
 
     def _on_toggle_geodeep_notes(self):
         self.config.geodeep_notes.include_date = self.var_geodeep_date.get()

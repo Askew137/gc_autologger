@@ -288,6 +288,10 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    "Omit archived caches": "Vynechat archivované keše",
+})
+
+CATALOG.update({
     "coordinate upload": "nahrávání souřadnic",
     "bulk logging": "hromadné logování",
     "ignore run": "přidávání do ignorovaných",
@@ -514,7 +518,7 @@ HELP.update({
         "Nahrát data",
         "Souřadnice – nastaví „opravené souřadnice“ každé keše na Geocaching.com ze souboru GPX/LOC "
         "(např. u vyřešených mystery keší).\n\n"
-        "Osobní poznámky – nahraje poznámku uloženou v souboru GPX do osobní poznámky keše na webu.",
+        "Osobní poznámky – nahraje poznámku uloženou v souboru GPX do osobní poznámky keše na webu.\n\nPodporované soubory: .gpx a .loc (jeden nebo více souborů, nebo celá složka).\n\nSouřadnice – opravené souřadnice se berou z waypointu „Final“ u keše (GeoGet, Full, Uni, Pocket Query, c:geo) nebo, u souboru z GSAK, ze samotné keše, když ji GSAK označí jako opravenou. Soubor .loc obsahuje jen obyčejné souřadnice keše.\n\nPoznámky se čtou z:\n• GPX z GSAK – log „GSAK“ s poznámkou nebo pole poznámky GSAK\n• GPX z c:geo – osobní poznámka\n• export z GSAK pro Garmin – krátký popis (opravené souřadnice jen tehdy, když export obsahuje i waypointy Final)\n• exporty GeoGet / Full / Uni – komentář waypointu Final\n• Pocket Query z Groundspeaku – jen komentář waypointu Final (Pocket Query vaši osobní poznámku neobsahuje)\n\nŽádnou poznámku nemají: soubory .loc a GPX bez čehokoli z výše uvedeného. Keše označené v souboru jako archivované lze vynechat zaškrtnutím „Vynechat archivované keše“.",
     ),
     "coords_mode": (
         "Režim nahrávání",

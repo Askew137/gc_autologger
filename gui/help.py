@@ -72,7 +72,7 @@ HELP_TEXTS = {
         "Coordinates – sets the \"corrected coordinates\" of each cache on Geocaching.com from the "
         "GPX/LOC file (e.g. solved mystery caches).\n\n"
         "Personal notes – uploads the note stored in the GPX file into the cache's personal note "
-        "on the website.",
+        "on the website.\n\nSupported files: .gpx and .loc (one or several files, or a whole folder).\n\nCoordinates – the corrected coordinates come from a \"Final\" waypoint of the cache (GeoGet, Full, Uni, Pocket Query, c:geo) or, in a GSAK file, from the cache itself when GSAK marks them as corrected. A .loc file only holds the plain coordinates of the cache.\n\nNotes are read from:\n• GSAK GPX – the \"GSAK\" note log or the GSAK note field\n• c:geo GPX – the personal note\n• GSAK export for Garmin – the short description (corrected coordinates only if the export also contains the Final waypoints)\n• GeoGet / Full / Uni exports – the comment of the Final waypoint\n• Groundspeak Pocket Query – only the comment of a Final waypoint (a Pocket Query does not contain your personal note)\n\nNo note at all: .loc files and GPX files without any of the above. Caches marked as archived in the file can be left out with the \"Omit archived caches\" box.",
     ),
     "coords_mode": (
         "Upload mode",

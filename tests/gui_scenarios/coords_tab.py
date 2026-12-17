@@ -22,6 +22,21 @@ def main(app):
     check("earth" in saved["coords_filters"]["excluded_types"] and "events" in saved["filters"]["excluded_types"],
           "both filters are saved separately")
 
+    # --- omit archived caches: the checkbox recounts the loaded list and is saved
+    from core.gpx_parser import WaypointItem
+    app._coords_parsed = [WaypointItem("GC1AAAA", 50.0, 14.0, cache_type="Traditional Cache"),
+                          WaypointItem("GC2BBBB", 50.0, 14.0, cache_type="Traditional Cache", archived=True),
+                          WaypointItem("GC3CCCC", 50.0, 14.0, cache_type="Traditional Cache", archived=True)]
+    app._coords_src_label = "x.gpx"
+    app.config.coords_filters.excluded_types = []
+    app.chk_coords_skip_archived.toggle(); pump(app, 0.2)
+    check(app.config.coords_skip_archived and [w.gccode for w in app.loaded_waypoints] == ["GC1AAAA"]
+          and "2 archived omitted" in app.lbl_coords_summary.cget("text"), "ticking 'Omit archived caches' drops them from the list")
+    app.chk_coords_skip_archived.toggle(); pump(app, 0.2)
+    check(not app.config.coords_skip_archived and len(app.loaded_waypoints) == 3, "un-ticking brings them back")
+    with open(os.path.join(os.environ["GC_AUTOLOGGER_HOME"], "config.json"), encoding="utf-8") as f:
+        check("coords_skip_archived" in json.load(f), "the setting is saved")
+
     # --- busy guard
     shown = []
     ga.messagebox.showinfo = lambda title, text, **k: shown.append((title, text))
@@ -29,7 +44,8 @@ def main(app):
     # settings are greyed out while it runs; the code box stays usable to prepare the next run
     check(app.combo_log_type.cget("state") == "disabled" and app.txt_log_message.cget("state") == "disabled"
           and app.entry_date.cget("state") == "disabled" and app.logger_mode_seg.cget("state") == "disabled"
-          and app.chk_upload_coords.cget("state") == "disabled", "settings are greyed out during a run")
+          and app.chk_upload_coords.cget("state") == "disabled" and app.chk_coords_skip_archived.cget("state") == "disabled",
+          "settings are greyed out during a run")
     check(app.txt_gc_codes.cget("state") == "normal", "the code box stays editable during a run")
     from gui import theme
     muted = [w.cget("text_color") == theme.TEXT_MUTED for w in (

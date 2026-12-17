@@ -213,3 +213,45 @@ def test_coordinate_upload_stopped_and_resumed(tmp_path):
     res = CoordinateUploader(second, safety).run(items, upload_notes=False, on_log=quiet, checkpoint=again.handle("main"))
     assert second.uploaded == ["GC3", "GC4"] and res["failed"] == 0
     assert again.end(keep_open=False) is False and not mgr.has_unfinished("coords")
+
+
+def test_token_falls_back_to_another_page_and_reports_why_it_failed(home):
+    from core.client import GeocachingClient
+
+    class Resp:
+        def __init__(self, status, text=""):
+            self.status_code, self.text = status, text
+
+    c = GeocachingClient(persist_cookies=False)
+    seen = []
+
+    def get(url, **k):
+        seen.append(url)
+        if "GCBAD" in url:
+            return Resp(403)
+        if url.endswith("/geocache/GC24Q85"):
+            return Resp(200, '<input name="__RequestVerificationToken" type="hidden" value="tok123" />')
+        return Resp(404)
+    c.session.get = get
+    assert c.get_verification_token(sample_gccode="GCBAD") == "tok123"
+    assert seen[0].endswith("/geocache/GCBAD") and seen[-1].endswith("/geocache/GC24Q85")
+
+    c2 = GeocachingClient(persist_cookies=False)
+    c2.session.get = lambda url, **k: Resp(403)
+    assert c2.get_verification_token(sample_gccode="GCBAD") is None
+    assert "HTTP 403" in c2.last_token_problem and "/geocache/GCBAD" in c2.last_token_problem
+
+
+def test_refused_request_with_a_passing_check_forces_one_real_login(home):
+    from core.client import GeocachingClient
+    c = GeocachingClient(persist_cookies=False)
+    c.current_credentials = ("u", "p")
+    c.is_logged_in = lambda: True                      # the half valid session: account pages still accept it
+    logins = []
+    c.login = lambda u, p, **k: (logins.append(u) or (True, "ok"))
+    assert c.ensure_valid_session() is True and not logins          # a normal check does not log in
+    assert c.ensure_valid_session(force=True) is True and logins == ["u"]
+    assert c.ensure_valid_session(force=True) is True and logins == ["u"]   # not again within the gap
+    c._last_forced_login -= c.FORCED_LOGIN_GAP + 1
+    c.ensure_valid_session(force=True)
+    assert logins == ["u", "u"]

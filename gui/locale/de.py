@@ -288,6 +288,10 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    "Omit archived caches": "Archivierte Caches auslassen",
+})
+
+CATALOG.update({
     "coordinate upload": "Koordinaten-Upload",
     "bulk logging": "Massen-Logging",
     "ignore run": "Ignorieren-Lauf",
@@ -517,7 +521,7 @@ HELP.update({
         "Koordinaten – setzt die „korrigierten Koordinaten“ jedes Caches auf Geocaching.com aus der GPX-/LOC-Datei "
         "(z. B. bei gelösten Mystery-Caches).\n\n"
         "Persönliche Notizen – lädt die in der GPX-Datei gespeicherte Notiz in die persönliche Notiz des Caches auf "
-        "der Website hoch.",
+        "der Website hoch.\n\nUnterstützte Dateien: .gpx und .loc (eine oder mehrere Dateien oder ein ganzer Ordner).\n\nKoordinaten – die korrigierten Koordinaten stammen aus einem „Final“-Wegpunkt des Caches (GeoGet, Full, Uni, Pocket Query, c:geo) oder, in einer GSAK-Datei, vom Cache selbst, wenn GSAK sie als korrigiert markiert. Eine .loc-Datei enthält nur die normalen Koordinaten des Caches.\n\nNotizen werden gelesen aus:\n• GSAK-GPX – dem „GSAK“-Notiz-Log oder dem GSAK-Notizfeld\n• c:geo-GPX – der persönlichen Notiz\n• GSAK-Export für Garmin – der Kurzbeschreibung (korrigierte Koordinaten nur, wenn der Export auch die Final-Wegpunkte enthält)\n• GeoGet-/Full-/Uni-Exporten – dem Kommentar des Final-Wegpunkts\n• Groundspeak Pocket Query – nur dem Kommentar eines Final-Wegpunkts (eine Pocket Query enthält deine persönliche Notiz nicht)\n\nGar keine Notiz haben: .loc-Dateien und GPX-Dateien ohne eine der genannten Quellen. In der Datei als archiviert markierte Caches lassen sich mit „Archivierte Caches auslassen“ weglassen.",
     ),
     "coords_mode": (
         "Upload-Modus",

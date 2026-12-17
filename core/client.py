@@ -113,6 +113,7 @@ class GeocachingClient:
         self.current_credentials: Optional[Tuple[str, str]] = None
         self._cache_details_cache: Dict[str, Dict[str, Any]] = {}
         self._message_center_token: Optional[str] = None
+        self._last_forced_login: float = -1e9
         self._session_ok_until: float = 0.0   # monotonic time until which ensure_valid_session() is trusted
 
         self.load_cookies()
@@ -235,6 +236,7 @@ class GeocachingClient:
         """Clear active in-memory session tokens and cookies."""
         self.session.cookies.clear()
         self.verification_token = None
+        self.last_token_problem = ""      # why the last attempt to get the token failed (for the log)
         self.oauth_bearer_token = None
         self.csrf_token = None
         self._message_center_token = None
@@ -421,6 +423,7 @@ class GeocachingClient:
             return False, f"Playwright error: {str(e)}"
 
     SESSION_CHECK_TTL = 20.0   # seconds a positive login check is trusted
+    FORCED_LOGIN_GAP = 300.0   # seconds between two logins forced by a refused request
 
     def ensure_valid_session(self, force: bool = False) -> bool:
         """
@@ -432,6 +435,16 @@ class GeocachingClient:
             return True
         self._session_ok_until = 0.0
         if self.is_logged_in():
+            if force and self.current_credentials and time.monotonic() - self._last_forced_login > self.FORCED_LOGIN_GAP:
+                # The server refused a request although the account pages still accept the cookie: the session is only
+                # half valid (seen 2026-12: "You must be signed in" from the API, no token in the cache pages) and
+                # only a fresh login helps. At most once per FORCED_LOGIN_GAP, so a refusal that has another cause
+                # (no permission) cannot make the app log in again and again.
+                self._last_forced_login = time.monotonic()
+                u, p = self.current_credentials
+                if self.login(u, p)[0]:
+                    self._session_ok_until = time.monotonic() + self.SESSION_CHECK_TTL
+                    return True
             self._session_ok_until = time.monotonic() + self.SESSION_CHECK_TTL
             return True
         if self.current_credentials:
@@ -455,40 +468,29 @@ class GeocachingClient:
         if self.verification_token and not force_refresh:
             return self.verification_token
 
-        target_gccode = sample_gccode or "GC24Q85"
+        # the token is the same on every page of the site, so when the page of the sample cache cannot be read
+        # (archived, no access, a hiccup) another one does as well
+        codes = [c for c in (sample_gccode, "GC24Q85") if c]
+        pages = []
+        for code in dict.fromkeys(codes):
+            pages += [f"{self.BASE_URL}/geocache/{code}",                      # c:geo GCParser.java:getRequestVerificationToken
+                      f"{self.BASE_URL}/seek/cache_details.aspx?wp={code}"]
+        pages.append(f"{self.BASE_URL}/play")
 
-        # 1. Primary: fetch from cache page (c:geo GCParser.java:getRequestVerificationToken)
-        try:
-            resp = self.session.get(f"{self.BASE_URL}/geocache/{target_gccode}", timeout=10)
-            if resp.status_code == 200:
-                token = self._extract_request_verification_token(resp.text)
-                if token:
-                    self.verification_token = token
-                    return token
-        except Exception:
-            pass
-
-        # 2. Secondary: fetch from classic cache details page
-        try:
-            resp = self.session.get(f"{self.BASE_URL}/seek/cache_details.aspx?wp={target_gccode}", timeout=10)
-            if resp.status_code == 200:
-                token = self._extract_request_verification_token(resp.text)
-                if token:
-                    self.verification_token = token
-                    return token
-        except Exception:
-            pass
-
-        # 3. Fallback: try /play
-        try:
-            resp = self.session.get(f"{self.BASE_URL}/play", timeout=10)
-            token = self._extract_request_verification_token(resp.text)
+        problems = []
+        for url in pages:
+            try:
+                resp = self.session.get(url, timeout=15)
+            except Exception as e:
+                problems.append(f"{url.replace(self.BASE_URL, '')}: {type(e).__name__}")
+                continue
+            token = self._extract_request_verification_token(resp.text) if resp.status_code == 200 else None
             if token:
                 self.verification_token = token
+                self.last_token_problem = ""
                 return token
-        except Exception:
-            pass
-
+            problems.append(f"{url.replace(self.BASE_URL, '')}: " + (f"HTTP {resp.status_code}" if resp.status_code != 200 else "no token in the page"))
+        self.last_token_problem = "; ".join(problems)
         return None
 
     def get_oauth_bearer_token(self, force_refresh: bool = False) -> Optional[str]:

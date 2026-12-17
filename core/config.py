@@ -369,6 +369,7 @@ class AppConfig:
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     filters: FilterConfig = field(default_factory=FilterConfig)
     coords_filters: FilterConfig = field(default_factory=FilterConfig)   # own type filter of the coordinate upload tab
+    coords_skip_archived: bool = False       # coordinate upload: leave out caches the GPX marks as archived
     gui: GuiConfig = field(default_factory=GuiConfig)
     geodeep_notes: GeodeepNotesConfig = field(default_factory=GeodeepNotesConfig)
     answer_templates: List[AnswerTemplate] = field(default_factory=lambda: [
@@ -491,6 +492,7 @@ class ConfigManager:
                 "safety": asdict(self.config.safety),
                 "filters": self.config.filters.to_dict(),
                 "coords_filters": self.config.coords_filters.to_dict(),
+                "coords_skip_archived": bool(self.config.coords_skip_archived),
                 "gui": asdict(self.config.gui),
                 "geodeep_notes": asdict(self.config.geodeep_notes),
                 "answer_templates": [asdict(t) for t in self.config.answer_templates],
@@ -715,6 +717,7 @@ class ConfigManager:
             safety=safety,
             filters=filters,
             coords_filters=coords_filters,
+            coords_skip_archived=bool(data.get("coords_skip_archived", False)),
             gui=gui,
             geodeep_notes=geodeep_notes,
             answer_templates=ans_templates,

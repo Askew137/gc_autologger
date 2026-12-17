@@ -23,6 +23,7 @@ class WaypointItem:
     is_modified_hint: bool = False
     source_file: str = ""
     note: str = ""
+    archived: bool = False        # the file says the cache is archived (GSAK / Groundspeak: archived="True")
 
     def __repr__(self) -> str:
         note_info = f", note='{self.note[:20]}...'" if self.note else ""
@@ -174,6 +175,7 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
         # Extract best cache title: Groundspeak cache name -> urlname -> desc -> name
         cache_name = ""
         c_elem = wpt.find(".//cache")
+        is_archived = c_elem is not None and str(c_elem.attrib.get("archived", "")).strip().lower() == "true"
         if c_elem is not None:
             c_name_elem = c_elem.find("name")
             if c_name_elem is not None and c_name_elem.text:
@@ -225,7 +227,7 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                     if short_desc and not long_desc:
                         pri_note = short_desc
 
-                gc_metadata[code] = {"name": cache_name, "cache_type": wpt_type, "note": pri_note}
+                gc_metadata[code] = {"name": cache_name, "cache_type": wpt_type, "note": pri_note, "archived": is_archived}
                 if lat is not None and lon is not None:
                     waypoints_map[code] = WaypointItem(
                         gccode=code,
@@ -235,7 +237,8 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                         cache_type=wpt_type,
                         is_modified_hint=has_modified_hint,
                         source_file=base_filename,
-                        note=pri_note
+                        note=pri_note,
+                        archived=is_archived
                     )
 
         # 2. Child waypoint of type Final (FN..., FZ..., FH..., FJ..., or Final Location)
@@ -294,7 +297,8 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                         cache_type=ctype,
                         is_modified_hint=True,
                         source_file=base_filename,
-                        note=child_note
+                        note=child_note,
+                        archived=bool(meta.get("archived"))
                     )
 
     # If a final child waypoint exists, prefer its coordinates and flag as modified
@@ -316,6 +320,12 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
         item for item in waypoints_map.values()
         if item.lat is not None and item.lon is not None and not (item.lat == 0.0 and item.lon == 0.0)
     ]
+
+
+def omit_archived(items: List[WaypointItem]) -> Tuple[List[WaypointItem], int]:
+    """The items without the caches the file marks as archived, and how many were left out."""
+    kept = [it for it in items if not it.archived]
+    return kept, len(items) - len(kept)
 
 
 def _valid_coord(lat: float, lon: float) -> bool:
@@ -349,7 +359,8 @@ def _parse_gpx_fallback_regex(file_path: str) -> List[WaypointItem]:
                 continue
             code = name_m.group(1).upper()
             items.append(WaypointItem(
-                gccode=code, lat=lat, lon=lon, name=code, source_file=base_filename
+                gccode=code, lat=lat, lon=lon, name=code, source_file=base_filename,
+                archived=bool(re.search(r'\barchived\s*=\s*["\']true["\']', body, re.IGNORECASE))
             ))
     except Exception:
         pass
