@@ -21,6 +21,7 @@ import customtkinter as ctk
 from core.cache_types import CACHE_TYPE_GROUPS, CacheTypeGroup
 from core.config import FilterConfig, get_bundle_dir
 from gui import theme
+from core.i18n import tr
 from gui.help import help_button
 from gui.svg_icon import Poly, dim_icon, load_svg, native_image, render_pil, split_icon, transform_icon
 
@@ -28,12 +29,12 @@ ICON_SIZE = 36            # icon edge in points
 BTN_W, BTN_H = 44, 42     # button size in points
 BTN_GAP = 4
 PER_ROW_WRAPPED = 4
-_LIT_BG = "#1e3a5f"
-_LIT_HOVER = "#274a78"
+_LIT_BG = ("#dbeafe", "#1e3a5f")
+_LIT_HOVER = ("#bfdbfe", "#274a78")
 _LIT_BORDER = theme.ACCENT_BLUE
-_DIM_BG = "#1b1b1b"
-_DIM_HOVER = "#26262b"
-_DIM_BORDER = "#2f2f33"
+_DIM_BG = ("#e4e4e7", "#1b1b1b")
+_DIM_HOVER = ("#d4d4d8", "#26262b")
+_DIM_BORDER = ("#c4c4cc", "#2f2f33")
 _IS_MAC = sys.platform == "darwin"
 
 
@@ -70,7 +71,7 @@ class _ImageToggle(ctk.CTkFrame):
             except Exception:
                 self._native = False       # Tk without nsimage: fall back to the bitmap below
         if self._native:
-            self._label = tk.Label(self, image=self._img_lit, bg=_LIT_BG, bd=0, highlightthickness=0)
+            self._label = tk.Label(self, image=self._img_lit, bg=theme.resolve(_LIT_BG), bd=0, highlightthickness=0)
         else:
             def image(polys):
                 img = render_pil(polys, ICON_SIZE * 4)
@@ -92,7 +93,7 @@ class _ImageToggle(ctk.CTkFrame):
             fill, border = (_LIT_HOVER if hover else _LIT_BG), _LIT_BORDER
         self.configure(fg_color=fill, border_color=border)
         if self._native:
-            self._label.configure(bg=fill)
+            self._label.configure(bg=theme.resolve(fill))
 
     def set_state(self, excluded: bool):
         self._excluded = excluded
@@ -121,7 +122,7 @@ class CacheTypeFilterBar(ctk.CTkFrame):
         self._row.pack(anchor="w")
         for group in CACHE_TYPE_GROUPS:
             lit = _icon_polys(group)
-            dim = dim_icon(lit, _DIM_BG)
+            dim = dim_icon(lit, theme.resolve(_DIM_BG))
             self._buttons[group.key] = _ImageToggle(self._row, lit, dim, lambda k=group.key: self._toggle(k))
 
         controls = ctk.CTkFrame(self, fg_color="transparent")
@@ -129,12 +130,12 @@ class CacheTypeFilterBar(ctk.CTkFrame):
         if title:
             ctk.CTkLabel(controls, text=title, font=ctk.CTkFont(weight="bold", size=12)).pack(side="left", padx=(0, 8))
         ctk.CTkButton(
-            controls, text="Select all", width=68, height=24, font=ctk.CTkFont(size=11),
-            fg_color=theme.CARD_BORDER, command=lambda: self._set_all(False)
+            controls, text=tr("Select all"), width=68, height=24, font=ctk.CTkFont(size=11),
+            fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, command=lambda: self._set_all(False)
         ).pack(side="left", padx=(0, 4))
         ctk.CTkButton(
-            controls, text="Clear all", width=62, height=24, font=ctk.CTkFont(size=11),
-            fg_color=theme.CARD_BORDER, command=lambda: self._set_all(True)
+            controls, text=tr("Clear all"), width=62, height=24, font=ctk.CTkFont(size=11),
+            fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, command=lambda: self._set_all(True)
         ).pack(side="left", padx=4)
         help_button(controls, "type_filter").pack(side="left", padx=(6, 0))
 

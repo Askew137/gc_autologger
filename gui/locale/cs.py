@@ -1,0 +1,578 @@
+"""Czech UI texts. Key = English source text of core.i18n.tr(); placeholders in {braces} must stay unchanged."""
+CATALOG = {}
+HELP = {}
+
+CATALOG.update({
+    "{tokens} tokens": "{tokens} tokenů",
+    "reasoning effort: {level}": "úsilí při uvažování: {level}",
+    "0 - thinking off": "0 – uvažování vypnuto",
+    "Name:": "Název:",
+    "Provider:": "Poskytovatel:",
+    "Base URL (optional):": "Základní URL (volitelné):",
+    "Model name:": "Název modelu:",
+    "API key:": "API klíč:",
+    "Thinking budget:": "Rozpočet na uvažování:",
+    "Choose a model": "Vyberte model",
+    "Edit AI assistant": "Upravit AI asistenta",
+    "Add AI assistant": "Přidat AI asistenta",
+    "e.g. Groq": "např. Groq",
+    "e.g. https://api.groq.com/openai/v1 (empty = OpenAI)": "např. https://api.groq.com/openai/v1 (prázdné = OpenAI)",
+    "e.g. gpt-4o-mini or llama-3.3-70b-versatile": "např. gpt-4o-mini nebo llama-3.3-70b-versatile",
+    "Load list": "Načíst seznam",
+    "Paste the API key / token here": "Sem vložte API klíč / token",
+    "Test connection": "Otestovat připojení",
+    "AI models": "AI modely",
+    "Paste the API key first, the list is read with it.": "Nejdřív vložte API klíč, seznam se čte jeho pomocí.",
+    "Loading...": "Načítám...",
+    "Asking the service for its models...": "Ptám se služby na její modely...",
+    "Search…": "Hledat…",
+    "AI assistant": "AI asistent",
+    "Give the assistant a name.": "Pojmenujte asistenta.",
+    "There is already an assistant called '{item}'.": "Asistent s názvem '{item}' už existuje.",
+    "AI test": "Test AI",
+    "Enter an API key first.": "Nejdřív zadejte API klíč.",
+    "Testing...": "Testuji...",
+    "Contacting the AI service...": "Kontaktuji AI službu...",
+    "low": "nízké",
+    "medium": "střední",
+    "high": "vysoké",
+    "Only Gemini and OpenAI o-series models use this setting.": "Toto nastavení využívají jen modely Gemini a řada o od OpenAI.",
+    "Passed on as the reasoning effort (low / medium / high).": "Předává se jako úsilí při uvažování (nízké / střední / vysoké).",
+    "The key is stored in config.json on this computer and sent only to the service above.": "Klíč je uložený v config.json v tomto počítači a odesílá se jen uvedené službě.",
+    "Save": "Uložit",
+    "Cancel": "Zrušit",
+    "Not used by this model": "Tento model to nepoužívá",
+    "Not supported by this model": "Tento model to nepodporuje",
+    "How many tokens the model may spend thinking before it answers. More is slower and costs more of the free quota; short answers from a listing need little.": "Kolik tokenů smí model utratit uvažováním, než odpoví. Víc je pomalejší a ukusuje víc z bezplatného limitu; krátké odpovědi z listingu potřebují málo.",
+    "{count} models available.": "K dispozici je {count} modelů.",
+    "Failed: {error}": "Selhalo: {error}",
+    "Works: {msg}": "Funguje: {msg}",
+    "This model always thinks.": "Tento model uvažuje vždy.",
+    "Answer to the cache owner": "Odpověď majiteli keše",
+    "Generating answers with AI…": "Generuji odpovědi pomocí AI…",
+    "Listing and notes: {gc} - {name}": "Listing a poznámky: {gc} - {name}",
+    "Listing and notes": "Listing a poznámky",
+    "Copy listing": "Kopírovat listing",
+    "Auto-send": "Automaticky odeslat",
+    "Send answer": "Odeslat odpověď",
+    "Skip": "Přeskočit",
+    "Note": "Poznámka",
+    "AI": "AI",
+    "Blank": "Prázdné",
+    "No AI assistant set up": "Není nastavený AI asistent",
+    "AI answers need an AI assistant with an API key.\n\nOpen Config & accounts -> AI Assistant, add a key (free ones: Groq, OpenRouter, Google AI Studio) and press Test AI Connection. Until then use the cache note or write the answers yourself.": "Odpovědi od AI potřebují AI asistenta s API klíčem.\n\nOtevřete Nastavení a účty -> AI asistent, přidejte klíč (bezplatné: Groq, OpenRouter, Google AI Studio) a stiskněte Otestovat připojení. Do té doby použijte poznámku ke keši nebo napište odpovědi sami.",
+    "(no personal note)": "(žádná osobní poznámka)",
+    "(no listing text available)": "(text listingu není k dispozici)",
+    "Send answer & log": "Odeslat odpověď a zalogovat",
+    "Skip answer & log": "Přeskočit odpověď a zalogovat",
+    "Sent to {owner} through the Geocaching message center.": "Odesláno majiteli {owner} přes zprávy na Geocaching.com.",
+    "Owner": "Majitel",
+    "Your answers": "Vaše odpovědi",
+    "Template": "Šablona",
+    "Fill from": "Vyplnit z",
+    "Assistant": "Asistent",
+    "Message preview": "Náhled zprávy",
+    "AI generation": "Generování AI",
+    "Failed to generate answers with AI:\n\n{res}\n\nReverted to the cache note.": "Odpovědi se nepodařilo vygenerovat pomocí AI:\n\n{res}\n\nVráceno na poznámku ke keši.",
+    "Personal note": "Osobní poznámka",
+    "Listing": "Listing",
+    "Copy all": "Kopírovat vše",
+    "Close": "Zavřít",
+    "[Keep original]": "[Beze změny]",
+    "Bulk log caches": "Hromadné logování",
+    "Upload coordinates": "Nahrát souřadnice",
+    "Ignore list": "Ignorované keše",
+    "Config & accounts": "Nastavení a účty",
+    "GC Autologger v{APP_VERSION}": "GC Autologger v{APP_VERSION}",
+    "GC Autologger - setup required": "GC Autologger – je potřeba doinstalovat",
+    "▶ Resume upload": "▶ Pokračovat v nahrávání",
+    "Discard": "Zahodit",
+    "Create logs": "Logovat",
+    "▶ Resume logging": "▶ Pokračovat v logování",
+    "Open answer window": "Otevřít okno s odpovědí",
+    "Ignore list management (Add / Remove caches)": "Správa ignorovaných keší (přidat / odebrat)",
+    "Geocaching accounts": "Účty Geocaching.com",
+    "Log templates": "Šablony logů",
+    "Answer templates (EarthCache / Virtual)": "Šablony odpovědí (EarthCache / Virtual)",
+    "AI Assistant (EarthCache / Virtual Answers)": "AI asistent (odpovědi na EarthCache / Virtual)",
+    "Geodeep notes": "Poznámky z Geodeepu",
+    "Safety & anti-detection pacing": "Bezpečnost a rozestupy proti detekci",
+    "Configuration file": "Konfigurační soubor",
+    "Appearance & language": "Vzhled a jazyk",
+    "Edit account": "Upravit účet",
+    "Discard checkpoint": "Zahodit rozpracovaný stav",
+    "Discard progress from the unfinished upload?": "Zahodit postup z nedokončeného nahrávání?",
+    "Discard progress from the unfinished bulk logging?": "Zahodit postup z nedokončeného hromadného logování?",
+    "Import caches from Geocaching List": "Importovat keše ze seznamu na Geocaching.com",
+    "Copy user": "Kopírovat uživatele",
+    "My finds": "Moje nálezy",
+    "Date": "Datum",
+    "End date": "Koncové datum",
+    "Caches loaded": "Keše načteny",
+    "Loaded {count} caches into the GC codes box.": "Do pole s GC kódy se načetlo {count} keší.",
+    "Delete account": "Smazat účet",
+    "Remove this account from configuration?": "Odebrat tento účet z konfigurace?",
+    "Edit template": "Upravit šablonu",
+    "Add Answer Template": "Přidat šablonu odpovědi",
+    "Edit Answer Template": "Upravit šablonu odpovědi",
+    "Add AI System Prompt": "Přidat systémový prompt pro AI",
+    "Edit System Prompt": "Upravit systémový prompt",
+    "Reset prompts": "Obnovit prompty",
+    "Reset all system prompts to default (🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch)?": "Obnovit všechny systémové prompty na výchozí (🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch)?",
+    "{status}: {success} OK, {failed} failed": "{status}: {success} v pořádku, {failed} selhalo",
+    "{title} Error": "{title} – chyba",
+    "An unexpected error occurred during {title}:\n\n{error_msg}": "Při operaci „{title}“ došlo k neočekávané chybě:\n\n{error_msg}",
+    "CustomTkinter is required for the modern GUI.": "Pro moderní rozhraní je potřeba CustomTkinter.",
+    "Please run the following command in your terminal:\n\npip install -r requirements.txt\n(or: pip install customtkinter requests Pillow)": "Spusťte prosím v terminálu tento příkaz:\n\npip install -r requirements.txt\n(nebo: pip install customtkinter requests Pillow)",
+    "OK / Exit": "OK / Konec",
+    "● Connecting...": "● Připojuji...",
+    "Login / re-auth": "Přihlásit / znovu ověřit",
+    "No accounts": "Žádné účty",
+    "Active account:": "Aktivní účet:",
+    "Select GPX/LOC file(s)...": "Vybrat soubory GPX/LOC...",
+    "Upload personal notes": "Nahrát osobní poznámky",
+    "Upload mode:": "Režim nahrávání:",
+    "Complete overwrite (always upload / replace on web)": "Úplné přepsání (vždy nahrát / nahradit na webu)",
+    "Only unmodified (skip caches already set on web)": "Jen neupravené (přeskočit keše, které už na webu mají souřadnice)",
+    "No GPX file loaded yet. Choose a file or folder above.": "Zatím není načtený žádný GPX soubor. Vyberte soubor nebo složku výše.",
+    "▶ Start upload": "▶ Spustit nahrávání",
+    "Permanently deletes all your logs on the listed GC codes.": "Trvale smaže všechny logy u uvedených GC kódů.",
+    "Log type:": "Typ logu:",
+    "Log date:": "Datum logu:",
+    "DD-MM-YYYY": "DD-MM-RRRR",
+    "Today": "Dnes",
+})
+
+CATALOG.update({
+    "Template:": "Šablona:",
+    "Log text:": "Text logu:",
+    "Cache types:": "Typy keší:",
+    "Send answers:": "Odpovědi:",
+    "▶ Start bulk logging": "▶ Spustit hromadné logování",
+    "Empty source list on ignore": "Po ignorování vyprázdnit zdrojový seznam",
+    "Current version: v{APP_VERSION}": "Aktuální verze: v{APP_VERSION}",
+    "Check for updates automatically on startup": "Při spuštění automaticky hledat aktualizace",
+    "Check for updates now": "Zkontrolovat aktualizace teď",
+    "Status: Not checked yet": "Stav: zatím nezkontrolováno",
+    "New version available!": "Je dostupná nová verze!",
+    "Download and install update": "Stáhnout a nainstalovat aktualizaci",
+    "Release notes on GitHub": "Poznámky k vydání na GitHubu",
+    "Restart application now": "Restartovat aplikaci teď",
+    "Username": "Uživatelské jméno",
+    "Password (optional)": "Heslo (volitelné)",
+    "New log template text...": "Text nové šablony logu...",
+    "Templates for sending answers to cache owners. Use [...] where answers will be inserted, and {username} for your username.": "Šablony zpráv s odpověďmi pro majitele keší. Na místo, kam se vloží odpovědi, napište [...], a {username} nahradí vaše uživatelské jméno.",
+    "Save several AI assistants and choose the default one. Works with Google Gemini and any OpenAI-compatible service (OpenAI, Groq, OpenRouter, MetaCentrum, xAI Grok ...). Drag to reorder.": "Uložte si několik AI asistentů a vyberte výchozího. Funguje s Google Gemini a s libovolnou službou kompatibilní s OpenAI (OpenAI, Groq, OpenRouter, MetaCentrum, xAI Grok ...). Pořadí změníte přetažením.",
+    "Date added": "Datum přidání",
+    "Drive in": "Dojezd autem",
+    "Verified": "Ověřeno",
+    "Notes": "Poznámky",
+    "Tip: If you are not sure what you are doing, do not modify these values. The default timings are carefully tuned to prevent rate limits and bot challenges.": "Tip: Pokud si nejste jistí, tyto hodnoty neměňte. Výchozí časování je pečlivě vyladěné, aby nedocházelo k omezení počtu požadavků ani k ověřování, že nejste robot.",
+    "Copy config file path": "Kopírovat cestu ke konfiguračnímu souboru",
+    "Copied ✓": "Zkopírováno ✓",
+    "Default account": "Výchozí účet",
+    "Ready": "Připraveno",
+    "ETA: --:--": "Zbývá: --:--",
+    "Export": "Exportovat",
+    "Log is currently empty.": "Log je zatím prázdný.",
+    "Log successfully exported to:\n{path}": "Log byl úspěšně exportován do:\n{path}",
+    "Login": "Přihlášení",
+    "Please select or add an account first.": "Nejdřív vyberte nebo přidejte účet.",
+    "Account '{username}' has no password configured. Passwordless accounts can only be used as copy targets.": "Účet '{username}' nemá nastavené heslo. Účty bez hesla lze použít jen jako zdroj pro kopírování.",
+    "Select GPX / LOC file(s)": "Vyberte soubory GPX / LOC",
+    "Loaded {count} caches ({with_coords} with coords, {notes_count} with notes){filter_msg}.": "Načteno {count} keší ({with_coords} se souřadnicemi, {notes_count} s poznámkami){filter_msg}.",
+    "Upload": "Nahrát",
+    "No waypoints loaded. Choose a GPX file first.": "Nejsou načtené žádné waypointy. Nejdřív vyberte soubor GPX.",
+    "Please select at least one item to upload (Coordinates or Personal notes).": "Vyberte alespoň jednu položku k nahrání (souřadnice nebo osobní poznámky).",
+    "https://www.geocaching.com/plan/lists/BMDQMZP or BMDQMZP": "https://www.geocaching.com/plan/lists/BMDQMZP nebo BMDQMZP",
+    "Refresh": "Obnovit",
+    "Fetch caches": "Načíst keše",
+    "Log caches": "Zalogovat keše",
+    "No valid GC codes found. Please paste GC codes or import a GPX.": "Nenalezeny žádné platné GC kódy. Vložte GC kódy nebo importujte GPX.",
+    "Log the same caches as another user": "Zalogovat stejné keše jako jiný uživatel",
+    "Load my finds from a date range": "Načíst moje nálezy z časového rozmezí",
+    "[Custom user...]": "[Jiný uživatel...]",
+    "Select GPX / LOC file(s) to import": "Vyberte soubory GPX / LOC k importu",
+    "Ignore": "Ignorovat",
+    "No GC codes found to ignore.": "Nenalezeny žádné GC kódy k ignorování.",
+    "Confirm": "Potvrdit",
+    "Add {count} caches to Ignore list?{confirm_extra}": "Přidat {count} keší do seznamu ignorovaných?{confirm_extra}",
+    "Un-ignore": "Přestat ignorovat",
+    "No GC codes found to un-ignore.": "Nenalezeny žádné GC kódy, u kterých přestat ignorovat.",
+    "Remove {count} caches from Ignore list (un-ignore)?": "Odebrat {count} keší ze seznamu ignorovaných?",
+    "Session invalid": "Neplatné přihlášení",
+    "Please log in first to fetch ignored caches.": "Pro načtení ignorovaných keší se nejdřív přihlaste.",
+    "Preparing...": "Připravuji...",
+    "Starting download from GitHub...": "Zahajuji stahování z GitHubu...",
+    "Account": "Účet",
+    "Username is required.": "Uživatelské jméno je povinné.",
+    "Log template": "Šablona logu",
+    "Template text cannot be empty.": "Text šablony nesmí být prázdný.",
+    "This template already exists.": "Tato šablona už existuje.",
+    "Delete template": "Smazat šablonu",
+    "Remove this template?\n\"{display_snip}\"": "Odebrat tuto šablonu?\n\"{display_snip}\"",
+    "e.g. S partou": "např. S partou",
+    "Remove answer template '{name}'?": "Odebrat šablonu odpovědi '{name}'?",
+    "e.g. 🇫🇷 Français": "např. 🇫🇷 Français",
+    "Delete prompt": "Smazat prompt",
+    "Remove system prompt '{name}'?": "Odebrat systémový prompt '{name}'?",
+    "Delete assistant": "Smazat asistenta",
+    "Delete the AI assistant '{name}' including its API key?": "Smazat AI asistenta '{name}' včetně jeho API klíče?",
+    "The default AI assistant has no API key yet, so the cache note stays the default source. Add a key (Edit on the assistant) and choose AI again.": "Výchozí AI asistent zatím nemá API klíč, takže výchozím zdrojem zůstává poznámka ke keši. Přidejte klíč (Upravit u asistenta) a vyberte AI znovu.",
+    "Stopped": "Zastaveno",
+    "Done": "Hotovo",
+    "Operation complete": "Operace dokončena",
+    "{title} complete!": "{title} – dokončeno!",
+    "{title} completed with errors": "{title} – dokončeno s chybami",
+    "Exit": "Konec",
+    "An operation is currently running. Stop and exit?": "Právě běží operace. Zastavit ji a ukončit aplikaci?",
+    "Edit logs": "Upravit logy",
+    "Send drafts": "Odeslat koncepty",
+    "Delete logs": "Smazat logy",
+    "▶ Delete logs": "▶ Smazat logy",
+    "Restart": "Restartovat",
+    "An operation is currently running. Stop it and restart?": "Právě běží operace. Zastavit ji a restartovat?",
+    "(DEFAULT)": "(VÝCHOZÍ)",
+    "[Copy only / no pwd]": "[jen kopírování / bez hesla]",
+    "Delete": "Smazat",
+    "Edit": "Upravit",
+    "Username cannot be empty.": "Uživatelské jméno nesmí být prázdné.",
+    "No files selected or path not found.": "Nebyl vybrán žádný soubor nebo cesta neexistuje.",
+    "Resume upload": "Pokračovat v nahrávání",
+    "Source file was moved or deleted:\n{file_path}\nPlease re-select the file.": "Zdrojový soubor byl přesunut nebo smazán:\n{file_path}\nVyberte soubor znovu.",
+    "-- Select from profile lists --": "-- Vyberte ze seznamů v profilu --",
+    "Empty list after ignoring (remove items from list)": "Po ignorování vyprázdnit seznam (odebrat položky ze seznamu)",
+    "Loading lists from profile...": "Načítám seznamy z profilu...",
+    "Fetching geocaches from list {ref_code}...": "Načítám keše ze seznamu {ref_code}...",
+    "Log date": "Datum logu",
+    "A log cannot be dated in the future.": "Log nelze datovat do budoucnosti.",
+    "Confirm delete logs": "Potvrdit smazání logů",
+    "Are you sure you want to permanently delete your log(s) for {count} cache(s)?\n\nThis cannot be undone. Continue?": "Opravdu chcete trvale smazat své logy u {count} keší?\n\nTo nelze vzít zpět. Pokračovat?",
+    "Warning": "Varování",
+    "You selected 'Needs archive'. This alerts reviewers to ALL listed caches. Continue?": "Vybrali jste „Vyžaduje archivaci“. Tím se reviewerům nahlásí VŠECHNY uvedené keše. Pokračovat?",
+    "Password mode": "Režim s heslem",
+    "Username to copy from": "Uživatel, od kterého kopírovat",
+    "Target password:": "Heslo cílového účtu:",
+    "(Account password)": "(Heslo k účtu)",
+    "Enter the dates as DD-MM-YYYY.": "Zadejte data ve tvaru DD-MM-RRRR.",
+    "The end date cannot be earlier than the start date.": "Koncové datum nesmí být dřívější než počáteční.",
+    "Import": "Importovat",
+    "No GC codes found in selected file(s).": "Ve vybraných souborech nebyly nalezeny žádné GC kódy.",
+    "Checking GitHub...": "Kontroluji GitHub...",
+    "Connecting to GitHub...": "Připojuji se k GitHubu...",
+    "Released on: {date}": "Vydáno: {date}",
+    "(Default / First prompt)": "(Výchozí / první prompt)",
+    "Answer Template": "Šablona odpovědi",
+    "Template name cannot be empty.": "Název šablony nesmí být prázdný.",
+    "A template named '{name}' already exists.": "Šablona s názvem '{name}' už existuje.",
+    "You must keep at least one answer template configured.": "Musí zůstat nastavená alespoň jedna šablona odpovědi.",
+    "System Prompt": "Systémový prompt",
+    "Prompt name cannot be empty.": "Název promptu nesmí být prázdný.",
+    "Prompt text cannot be empty.": "Text promptu nesmí být prázdný.",
+    "A prompt named '{name}' already exists.": "Prompt s názvem '{name}' už existuje.",
+    "You must keep at least one system prompt configured.": "Musí zůstat nastavený alespoň jeden systémový prompt.",
+    "The default assistant has no API key yet, so AI answers are off (the cache note is used instead). Press Edit, choose the provider and paste Base URL, model and key (free keys: Groq, OpenRouter, Google AI Studio). Press ? for step-by-step help.": "Výchozí asistent zatím nemá API klíč, takže odpovědi od AI jsou vypnuté (místo nich se použije poznámka ke keši). Stiskněte Upravit, vyberte poskytovatele a vložte základní URL, model a klíč (bezplatné klíče: Groq, OpenRouter, Google AI Studio). Návod krok za krokem najdete pod tlačítkem ?.",
+    "Answer to owner pending: {gc}": "Čeká odpověď majiteli: {gc}",
+    "Auto-sending answers to cache owners...": "Automaticky odesílám odpovědi majitelům keší...",
+    "ETA: {m:02d}m {s:02d}s": "Zbývá: {m:02d} min {s:02d} s",
+    "Error: {item}": "Chyba: {item}",
+    "OK": "OK",
+    "GC Autologger": "GC Autologger",
+    "GPX / LOC source:": "Zdroj GPX / LOC:",
+    "Browse file(s)": "Procházet soubory",
+    "Load items": "Načíst položky",
+    "Upload data:": "Nahrát data:",
+    "Action:": "Akce:",
+    "Target GC codes (from GPX or paste here):": "Cílové GC kódy (z GPX nebo vložte sem):",
+})
+
+CATALOG.update({
+    "Import from GPX": "Import z GPX",
+    "Import from List": "Import ze seznamu",
+    "Clear codes": "Vymazat",
+    "Drafts are loaded from your Geocaching.com account.": "Koncepty se načítají z vašeho účtu na Geocaching.com.",
+    "Keep original": "Beze změny",
+    "Fetch ignored caches": "Načíst ignorované keše",
+    "GC codes to process (from imported files or paste here):": "GC kódy ke zpracování (z importovaných souborů nebo vložte sem):",
+    "Add to ignore list": "Přidat do ignorovaných",
+    "Remove from ignore list": "Odebrat z ignorovaných",
+    "Application updates": "Aktualizace aplikace",
+    "+ Add account": "+ Přidat účet",
+    "+ Add log template": "+ Přidat šablonu logu",
+    "+ Add answer template": "+ Přidat šablonu odpovědi",
+    "Enable AI (answer drafting with an AI assistant)": "Zapnout AI (návrhy odpovědí pomocí AI asistenta)",
+    "+ Add assistant": "+ Přidat asistenta",
+    "Default source:": "Výchozí zdroj:",
+    "AI System Prompts (Multilingual / Custom):": "Systémové prompty pro AI (vícejazyčné / vlastní):",
+    "Manage system prompts for different languages. You can assign a specific prompt to each Answer Template.": "Spravujte systémové prompty pro různé jazyky. Každé šabloně odpovědi můžete přiřadit konkrétní prompt.",
+    "+ Add system prompt": "+ Přidat systémový prompt",
+    "↺ Reset default prompts": "↺ Obnovit výchozí prompty",
+    "Select which fields from Geodeep notes to include in personal notes uploaded to the web.\nLeaving all options unchecked copies notes as-is without any modifications.": "Vyberte, která pole z poznámek Geodeepu se mají zahrnout do osobních poznámek nahrávaných na web.\nPokud nezaškrtnete nic, poznámky se zkopírují beze změny.",
+    "Min delay (sec):": "Min. prodleva (s):",
+    "Max delay (sec):": "Max. prodleva (s):",
+    "Breather interval (every N caches):": "Interval pauzy (každých N keší):",
+    "Breather duration (sec):": "Délka pauzy (s):",
+    "Set defaults": "Výchozí hodnoty",
+    "Language:": "Jazyk:",
+    "Theme:": "Motiv:",
+    "The change is applied after restarting the app.": "Změna se projeví po restartu aplikace.",
+    "Restart now": "Restartovat teď",
+    "Set default": "Nastavit jako výchozí",
+    "Edit account '{username}'": "Upravit účet '{username}'",
+    "Username:": "Uživatelské jméno:",
+    "Password:": "Heslo:",
+    "Live output console:": "Výstupní konzole:",
+    "Clear": "Vymazat",
+    "Export log": "Exportovat log",
+    "● Authenticating...": "● Ověřuji...",
+    "● Connecting as {username}...": "● Připojuji jako {username}...",
+    "GPX & LOC files": "Soubory GPX a LOC",
+    "All files": "Všechny soubory",
+    "Text files": "Textové soubory",
+    "URL or list code:": "URL nebo kód seznamu:",
+    "Or select from your profile lists:": "Nebo vyberte ze svých seznamů v profilu:",
+    "Please enter a valid list URL or code (e.g. BMDQMZP).": "Zadejte platnou URL nebo kód seznamu (např. BMDQMZP).",
+    "Enter the log date as DD-MM-YYYY (or leave it empty to keep the original).": "Zadejte datum logu ve tvaru DD-MM-RRRR (nebo nechte prázdné pro ponechání původního).",
+    "Start date": "Počáteční datum",
+    "Enter date range": "Zadejte časové rozmezí",
+    "Extract codes with dates": "Vyčíst kódy i s daty",
+    "Enter a target username.": "Zadejte cílové uživatelské jméno.",
+    "Password mode is enabled, but no password was entered.\nPlease enter a password or uncheck Password mode.": "Režim s heslem je zapnutý, ale heslo není zadané.\nZadejte heslo nebo režim s heslem vypněte.",
+    "Select or log in to an account first.": "Nejdřív vyberte účet nebo se k němu přihlaste.",
+    "No release info found on GitHub.": "Na GitHubu nebyly nalezeny informace o vydání.",
+    "Update available: v{version} (released {published_at})": "Je dostupná aktualizace: v{version} (vydáno {published_at})",
+    "New version available: v{version} ({title})": "Je dostupná nová verze: v{version} ({title})",
+    "Application is up to date (v{APP_VERSION}).": "Aplikace je aktuální (v{APP_VERSION}).",
+    "Retry update": "Zkusit aktualizaci znovu",
+    "Template Name (e.g. Solo, S partou, Deutsch):": "Název šablony (např. Solo, S partou, Deutsch):",
+    "Opening of the message ({gccode}, {cachename}; empty = none):": "Úvod zprávy ({gccode}, {cachename}; prázdné = žádný):",
+    "Template Text (use [...] for answers, {username} for username):": "Text šablony ([...] = místo pro odpovědi, {username} = uživatelské jméno):",
+    "Edit Template '{name}'": "Upravit šablonu '{name}'",
+    "Template Name:": "Název šablony:",
+    "Prompt Name (e.g. 🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch, Custom):": "Název promptu (např. 🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch, vlastní):",
+    "System Prompt Text:": "Text systémového promptu:",
+    "Edit Prompt '{name}'": "Upravit prompt '{name}'",
+    "Prompt Name:": "Název promptu:",
+    "{name} (DEFAULT)": "{name} (VÝCHOZÍ)",
+    "default model": "výchozí model",
+    "ETA: 00:00": "Zbývá: 00:00",
+    "GC Autologger - config.json": "GC Autologger – config.json",
+    "▶ Start editing logs": "▶ Spustit úpravu logů",
+    "▶ Start sending drafts": "▶ Spustit odesílání konceptů",
+    "No accounts registered. Add one below.": "Není registrovaný žádný účet. Přidejte jej níže.",
+    "● Connected as {username}": "● Připojeno jako {username}",
+    "● Login failed": "● Přihlášení selhalo",
+    "Login failed": "Přihlášení selhalo",
+    "● Not connected": "● Nepřipojeno",
+    "Select account:": "Vyberte účet:",
+    "Needed for non-public accounts, or to copy premium caches as a non-premium member.": "Potřeba u neveřejných účtů, nebo ke kopírování premium keší bez premium členství.",
+    "Target username:": "Cílové uživatelské jméno:",
+    "Account:": "Účet:",
+    "Fetch & load": "Načíst a vložit",
+    "Fetch & prepare logs": "Načíst a připravit logy",
+    "No templates configured. Add one below.": "Žádné šablony. Přidejte jednu níže.",
+    "No answer templates configured. Add one below.": "Žádné šablony odpovědí. Přidejte jednu níže.",
+    "Assigned AI System Prompt (optional):": "Přiřazený systémový prompt pro AI (volitelné):",
+    "No system prompts configured. Click 'Reset to defaults'.": "Žádné systémové prompty. Klikněte na „Obnovit výchozí“.",
+    "Show": "Zobrazit",
+    "Hide": "Skrýt",
+    "• Succeeded: {success}": "• Úspěšně: {success}",
+    "• Failed: {failed}": "• Selhalo: {failed}",
+    "• Elapsed time: {elapsed:.1f}s": "• Doba trvání: {elapsed:.1f} s",
+    "● Error": "● Chyba",
+    "Could not authenticate as '{username}':\n\n{msg}": "Nepodařilo se ověřit jako '{username}':\n\n{msg}",
+    "No lists found or not logged in.": "Nenalezeny žádné seznamy, nebo nejste přihlášeni.",
+    "Error loading lists: {msg}": "Chyba při načítání seznamů: {msg}",
+    "(not logged in)": "(nepřihlášeno)",
+    "no API key": "bez API klíče",
+    "• Skipped (Already modified): {skipped}": "• Přeskočeno (už upraveno): {skipped}",
+    "● No account": "● Žádný účet",
+    "Loaded {count} list(s) from profile.": "Z profilu načteno seznamů: {count}.",
+    "No caches found in list {ref_code}.": "V seznamu {ref_code} nebyly nalezeny žádné keše.",
+    "Error fetching caches: {msg}": "Chyba při načítání keší: {msg}",
+    "Loaded {count} list(s). Pre-selected '{item}'.": "Načteno seznamů: {count}. Předvybráno '{item}'.",
+    "Select all": "Vybrat vše",
+    "Clear all": "Zrušit vše",
+    "Got it": "Rozumím",
+    "Dark": "Tmavý",
+    "Light": "Světlý",
+    "System": "Systémový",
+    "Off": "Vypnuto",
+    "Send & log": "Poslat + log",
+    "Send & edit": "Poslat + upravit",
+    "Send & publish": "Poslat + zveřejnit",
+    "Send only": "Jen poslat",
+    "Found it": "Nalezeno",
+    "Didn't find it": "Nenalezeno",
+    "Write note": "Napsat poznámku",
+    "Needs maintenance": "Vyžaduje údržbu",
+    "Needs archive": "Vyžaduje archivaci",
+    "Bulk logging": "Hromadné logování",
+    "Coordinates upload": "Nahrávání souřadnic",
+    "Bulk delete logs": "Hromadné mazání logů",
+    "Bulk edit logs": "Hromadná úprava logů",
+    "Bulk send drafts": "Hromadné odesílání konceptů",
+    "Un-ignore list": "Zrušení ignorování",
+})
+
+HELP.update({
+    "appearance": (
+        "Vzhled a jazyk",
+        "Jazyk – jazyk oken, tlačítek a nápověd aplikace (angličtina, čeština, němčina). "
+        "Texty výstupní konzole, README a vše, co jste napsali sami (šablony, prompty), zůstává beze změny.\n\n"
+        "Motiv – tmavý, světlý, nebo systémový (podle barevného režimu vašeho operačního systému).\n\n"
+        "Obě nastavení se ukládají hned a projeví se po restartu aplikace (jakmile něco změníte, objeví se "
+        "tlačítko „Restartovat teď“).",
+    ),
+    "action_mode": (
+        "Akce",
+        "Logovat – u každého GC kódu zveřejní NOVÝ log s vybraným typem, datem a textem.\n\n"
+        "Upravit logy – změní VÁŠ EXISTUJÍCÍ log u každé keše. Pole, které nechcete měnit, nechte na "
+        "„[Ponechat původní]“ (datum prázdné) a zůstane původní hodnota.\n\n"
+        "Odeslat koncepty – zveřejní koncepty logů, které na vás čekají na účtu Geocaching.com. Stejně jako "
+        "u úpravy logů lze každé pole nastavit, nebo nechat na „[Ponechat původní]“; ponechaná pole zůstanou "
+        "přesně tak, jak jste je napsali v aplikaci Geocaching. Změněná pole se do logu zapíšou hned po jeho zveřejnění.\n\n"
+        "Smazat logy – trvale smaže vaše logy u těchto keší. Předem se zeptá na potvrzení.",
+    ),
+    "send_answers": (
+        "Odeslat odpovědi",
+        "U EarthCache a Virtual keší je potřeba poslat majiteli odpovědi. Tento řádek je aktivní jen tehdy, "
+        "když svítí ikona EarthCache nebo Virtual.\n\n"
+        "Vypnuto – nic se neodesílá.\n"
+        "Poslat + log (upravit / zveřejnit) – u každé EarthCache nebo Virtual keše se otevře okno "
+        "s odpovědí, kde uvidíte majitele, svou osobní poznámku a listing. Odpovědi upravíte (nebo je necháte "
+        "vygenerovat pomocí AI), vyberete šablonu a stisknete Odeslat. Odpovědi odejdou majiteli přes zprávy "
+        "na Geocaching.com a TEPRVE POTOM se vytvoří log, takže nikdy nevznikne veřejný log bez odpovědí. "
+        "Když se zpráva nedá odeslat, log se NEVYTVOŘÍ a keš se ohlásí jako neúspěšná. „Přeskočit“ vytvoří "
+        "log bez odeslání zprávy.\n"
+        "Jen poslat – pouze odešle odpovědi; žádný log se nevytvoří, nezmění ani nezveřejní, takže typ, datum, "
+        "šablona a text jsou zašedlé. Ostatní typy keší se přeskočí.\n\n"
+        "Zavřeli jste okno s odpovědí omylem? Stiskněte „Čeká odpověď majiteli“ vedle tlačítek Start a ■ a okno se "
+        "vrátí; běh na vás počká.\n\n"
+        "Automaticky odeslat (zaškrtávací políčko v okně s odpovědí, na začátku každého běhu je vždy vypnuté) – "
+        "zkontrolujte, že první odpověď vypadá dobře, zaškrtněte Automaticky odeslat a klikněte na Odeslat "
+        "jako obvykle; všechny další odpovědi se pak odešlou bez kliknutí. U odpovědí od AI se odešle až poté, "
+        "co AI text vytvoří. Pokud je odpověď prázdná nebo AI selže, automatické odesílání se samo vypne "
+        "a čeká na vás. Odškrtnutím nebo tlačítkem ■ převezmete řízení zpět.",
+    ),
+    "answer_templates": (
+        "Šablony odpovědí",
+        "Obalový text zprávy, která se pošle majiteli. Zástupné výrazy:\n\n"
+        "[...]  nebo  {answers} – nahradí se vašimi odpověďmi\n"
+        "{username} – vaše uživatelské jméno na Geocachingu\n"
+        "{gccode} – GC kód\n"
+        "{cachename} – název keše\n\n"
+        "Úvod zprávy – text, který se vloží před zprávu; ve výchozím stavu „Regarding {gccode}: {cachename} – “, "
+        "tedy stejný úvod, jaký používá web Geocaching.com, aby majitel poznal, o kterou keš jde (zprávy nemají "
+        "pole pro keš). Pro konkrétní šablonu ho můžete přeložit (např. „Ohledně {gccode}: {cachename} – “), "
+        "nebo vyprázdnit, aby se neposílal žádný.\n\n"
+        "Šabloně lze přiřadit systémový prompt pro AI (např. jazyk), který se použije po stisknutí tlačítka AI. "
+        "Zprávy jsou omezené na 4000 znaků.",
+    ),
+    "coords_data": (
+        "Nahrát data",
+        "Souřadnice – nastaví „opravené souřadnice“ každé keše na Geocaching.com ze souboru GPX/LOC "
+        "(např. u vyřešených mystery keší).\n\n"
+        "Osobní poznámky – nahraje poznámku uloženou v souboru GPX do osobní poznámky keše na webu.",
+    ),
+    "coords_mode": (
+        "Režim nahrávání",
+        "Úplné přepsání – vždy nahraje a nahradí cokoli, co je na webu aktuálně nastavené.\n\n"
+        "Jen neupravené – nejdřív u každé keše na Geocaching.com zkontroluje stav a přeskočí ty, které už mají "
+        "opravené souřadnice, takže vaše existující řešení se nikdy nepřepíše. Je to pomalejší (jeden "
+        "dodatečný požadavek na keš).",
+    ),
+    "my_finds": (
+        "Moje nálezy",
+        "Do pole s GC kódy načte keše, které jste v daném časovém rozmezí zalogovali jako nalezené "
+        "(ve výchozím stavu jediný den, nebo počáteční a koncové datum, obě včetně). Hodí se pro úpravu "
+        "nebo smazání logů za celý den, nebo pro jejich použití v jiném režimu.\n\n"
+        "Vyčíst kódy i s daty seskupí seznam po dnech; logy se pak vytvoří (nebo upraví) s datem své sekce "
+        "a pole Datum logu je zašedlé.\n\n"
+        "Odfiltrované keše přes Typy keší se přeskočí.",
+    ),
+    "copy_user": (
+        "Kopírovat uživatele",
+        "Zjistí, které keše jiný uživatel v daném časovém rozmezí (počáteční a koncové datum) zalogoval, "
+        "a načte je do pole s GC kódy, abyste mohli zalogovat stejné keše na vybraném účtu.\n\n"
+        "Bez režimu s heslem se použije veřejné vyhledávání. S režimem s heslem se aplikace přihlásí jako "
+        "tento uživatel a přečte jeho tabulku logů, což pokryje i neveřejné účty a premium keše. Používejte "
+        "to jen se souhlasem majitele účtu.\n\n"
+        "Vyčíst kódy i s daty seskupí seznam po dnech; každá keš se pak zaloguje s datem své sekce "
+        "a pole Datum logu je zašedlé.\n\n"
+        "Odfiltrované keše přes Typy keší se přeskočí.",
+    ),
+    "ignore": (
+        "Ignorované keše",
+        "Keše na seznamu ignorovaných se skryjí z vašeho vyhledávání a z map (prémiová funkce Geocaching.com).\n\n"
+        "Kódy přidáte vložením nebo importem z GPX / seznamu záložek a stisknutím Start. Keše, které už jsou "
+        "ignorované, se přeskočí bez jakéhokoli požadavku. „Načíst ignorované keše“ načte váš aktuální seznam "
+        "ignorovaných, abyste je mohli přestat ignorovat.\n\n"
+        "Seznam s názvem „ignore“ se v rozbalovací nabídce seznamů zobrazuje jako první.",
+    ),
+    "accounts": (
+        "Účty Geocaching.com",
+        "Účty, mezi kterými můžete přepínat v záhlaví. Heslo je potřeba jen pro automatické přihlášení; uložená "
+        "relace (cookies) se znovu používá, takže se nemusíte přihlašovat znovu.\n\n"
+        "Výchozí účet se použije při spuštění. Pořadí změníte přetažením ☰.",
+    ),
+    "log_templates": (
+        "Šablony logů",
+        "Hotové texty logů pro rozbalovací nabídku Šablona v části Hromadné logování. Vyberte jednu a zkopíruje "
+        "se do pole Text logu, kde ji můžete ještě upravit.",
+    ),
+    "type_filter": (
+        "Filtr typů keší",
+        "Kliknutím na ikonu daný typ keše zapnete nebo vypnete.\n\n"
+        "Rozsvícená ikona – keše tohoto typu se zpracují.\n"
+        "Zhasnutá ikona – keše tohoto typu se PŘESKOČÍ.\n\n"
+        "Ikony (zleva doprava): Tradiční, Multi-cache, Mystery, Letterbox, Wherigo, EarthCache, nefyzické keše "
+        "(Virtual, Locationless, Webcam), Eventy (Event, CITO, Mega, Giga, ...).\n\n"
+        "„Vybrat vše“ rozsvítí všechny ikony, „Zrušit vše“ je všechny zhasne. Filtr platí pro vytváření, úpravu "
+        "i mazání logů, nahrávání souřadnic a Kopírování uživatele.\n\n"
+        "Typ se vezme ze souboru GPX, pokud ho obsahuje, jinak se zjistí na Geocaching.com (jeden dodatečný "
+        "požadavek na keš). Keš, jejíž typ nelze určit, se nikdy nepřeskočí.",
+    ),
+    "safety": (
+        "Bezpečnost a rozestupy proti detekci",
+        "Geocaching.com automatizaci nemá rád, proto se požadavky rozkládají v čase.\n\n"
+        "Min. / max. prodleva – náhodná pauza mezi dvěma kešemi (v sekundách).\n"
+        "Pauza – delší přestávka po každých N keších.\n\n"
+        "Nižší hodnoty jsou rychlejší, ale zvyšují riziko omezení počtu požadavků (HTTP 429), ověřování, že "
+        "nejste robot, nebo omezení účtu. Pokud si nejste jistí, ponechte výchozí hodnoty.",
+    ),
+    "geodeep": (
+        "Poznámky z Geodeepu",
+        "Soubory GPX exportované z Geodeepu nesou v poznámkách ke keším další strukturovaná pole. Zaškrtněte "
+        "pole, která se mají zkopírovat do osobní poznámky nahrávané na web.\n\n"
+        "Nic nezaškrtnuto = poznámka se nahraje přesně tak, jak je v souboru.",
+    ),
+    "updates": (
+        "Aktualizace aplikace",
+        "Zkontroluje na GitHubu, zda je dostupné novější vydání GC Autologgeru. Nic se nenainstaluje bez vašeho "
+        "kliknutí.\n\n"
+        "Windows .exe – nový exe se stáhne, zkontroluje (velikost a, pokud ho vydání publikuje, i kontrolní "
+        "součet SHA-256) a po stisknutí Restartovat se vymění. Předchozí exe zůstane jako záloha pro případ, že "
+        "výměna selže.\n\n"
+        "Zdrojový kód / git checkout – git checkout se posune na tag vydání; do obyčejné složky se zdrojovými "
+        "soubory se zkopírují soubory vydání (config.json, cookies a složka runs/ se nikdy nemění).",
+    ),
+    "ai": (
+        "AI asistent",
+        "Volitelné. Navrhuje odpovědi na otázky u EarthCache / Virtual keší z textu listingu a vaší osobní "
+        "poznámky. Výsledek vždy zkontrolujete a upravíte, než se cokoli odešle.\n\n"
+        "Poskytovatele, model a API klíč si volíte sami; text listingu a vaše poznámka se odesílají vybranému "
+        "poskytovateli. Výchozí zdroj rozhoduje, jestli pole s odpovědí začne od vaší poznámky, nebo od AI.\n\n"
+        "Asistenti – můžete uložit několik (například Gemini, Groq, školní server). Nastavit jako výchozí "
+        "vybere asistenta pro odpovědi od AI (v okně s odpovědí můžete pro aktuální běh vybrat jiného); pořadí "
+        "změníte přetažením úchytu. Tlačítko oka klíč zobrazí nebo skryje. Bez API klíče se nic neodesílá a "
+        "použije se poznámka ke keši.\n\n"
+        "Nastavení služby kompatibilní s OpenAI (Poskytovatel: OpenAI / MetaCentrum / Vlastní):\n"
+        "• Groq (bezplatný klíč na console.groq.com) – základní URL https://api.groq.com/openai/v1, model např. llama-3.3-70b-versatile\n"
+        "• OpenRouter (bezplatné modely končí na :free) – https://openrouter.ai/api/v1\n"
+        "• xAI Grok (placený kredit) – https://api.x.ai/v1, název modelu z konzole xAI\n"
+        "• MetaCentrum / e-INFRA CZ – adresa, kterou jste dostali (např. https://llm.metacentrum.cz/v1)\n"
+        "Vložte klíč, stiskněte Otestovat připojení a potom Uložit (samotná stránka nastavení se ukládá "
+        "automaticky). Názvy modelů se mění, proto si aktuální zkopírujte ze seznamu modelů poskytovatele.",
+    ),
+})

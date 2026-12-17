@@ -24,18 +24,19 @@ import customtkinter as ctk
 from tkinter import messagebox
 
 import gui.theme as theme
+from core.i18n import tr
 from core.ai_service import AiService
 from core.config import AiConfig
 from gui.help import help_button
 from operations.cache_logger import format_answer_message
 
 # One quiet palette: dark panels, one accent (blue links), green = send, grey = everything else.
-_PANEL = "#181818"
-_FIELD = "#141414"
-_LINK = "#60a5fa"
-_LINK_HOVER = "#93c5fd"
-_GREY_BTN = "#2f2f33"
-_GREY_BTN_HOVER = "#3a3a40"
+_PANEL = ("#f4f4f5", "#181818")
+_FIELD = ("#ffffff", "#141414")
+_LINK = ("#2563eb", "#60a5fa")
+_LINK_HOVER = ("#1d4ed8", "#93c5fd")
+_GREY_BTN = theme.NEUTRAL_BTN
+_GREY_BTN_HOVER = theme.NEUTRAL_BTN_HOVER
 _HAND = "pointinghand" if sys.platform == "darwin" else "hand2"
 
 
@@ -119,7 +120,7 @@ class AnswerWindow:
     def _build(self) -> None:
         root = self.app.root
         win = ctk.CTkToplevel(root)
-        win.title("Answer to the cache owner")
+        win.title(tr("Answer to the cache owner"))
         win.geometry("1120x780")
         win.minsize(820, 580)
         win.configure(fg_color=theme.CARD_BG)
@@ -140,7 +141,7 @@ class AnswerWindow:
         self.lbl_name.pack(side="left", padx=(10, 0), fill="x", expand=True)
         row2 = ctk.CTkFrame(header, fg_color="transparent")
         row2.pack(fill="x", padx=20, pady=(2, 14))
-        ctk.CTkLabel(row2, text="Owner", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(row2, text=tr("Owner"), font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED).pack(side="left", padx=(0, 8))
         self.lbl_owner = self._link(row2, size=12)
         self.lbl_owner.pack(side="left")
 
@@ -148,24 +149,24 @@ class AnswerWindow:
         footer = ctk.CTkFrame(win, fg_color="transparent")
         footer.pack(side="bottom", fill="x", padx=20, pady=(8, 16))
         self.btn_listing = ctk.CTkButton(
-            footer, text="Listing and notes", width=130, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
+            footer, text=tr("Listing and notes"), width=130, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
             command=self._open_listing)
         self.btn_listing.pack(side="left")
         self.btn_copy = ctk.CTkButton(
-            footer, text="Copy listing", width=110, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
+            footer, text=tr("Copy listing"), width=110, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
             command=self._copy_listing)
         self.btn_copy.pack(side="left", padx=(8, 0))
         self._auto_var = ctk.BooleanVar(value=False)
         self.chk_auto = ctk.CTkCheckBox(
-            footer, text="Auto-send", variable=self._auto_var, command=self._on_auto_toggled,
+            footer, text=tr("Auto-send"), variable=self._auto_var, command=self._on_auto_toggled,
             checkbox_width=20, checkbox_height=20)
         self.chk_auto.pack(side="left", padx=(24, 0))
         self.btn_send = ctk.CTkButton(
-            footer, text="Send answer", width=170, height=36, font=ctk.CTkFont(weight="bold"),
+            footer, text=tr("Send answer"), width=170, height=36, font=ctk.CTkFont(weight="bold"),
             fg_color=theme.ACCENT_GREEN, hover_color=theme.ACCENT_GREEN_HOVER, command=self._send)
         self.btn_send.pack(side="right")
         self.btn_skip = ctk.CTkButton(
-            footer, text="Skip", width=140, height=36, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
+            footer, text=tr("Skip"), width=140, height=36, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER,
             command=self._skip)
         self.btn_skip.pack(side="right", padx=(0, 8))
 
@@ -179,14 +180,14 @@ class AnswerWindow:
         # left column
         left_head = ctk.CTkFrame(body, fg_color="transparent")
         left_head.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        ctk.CTkLabel(left_head, text="Your answers", font=ctk.CTkFont(weight="bold")).pack(side="left")
+        ctk.CTkLabel(left_head, text=tr("Your answers"), font=ctk.CTkFont(weight="bold")).pack(side="left")
         help_button(left_head, "answer_templates").pack(side="left", padx=(8, 0))
         names = [t.name for t in self.app.config.answer_templates] or ["Default"]
         self.combo_tmpl = ctk.CTkComboBox(left_head, values=names, width=200, command=self._on_template)
         current = self.app.config.selected_answer_template
         self.combo_tmpl.set(current if current in names else names[0])
         self.combo_tmpl.pack(side="right")
-        ctk.CTkLabel(left_head, text="Template", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12)).pack(side="right", padx=(0, 8))
+        ctk.CTkLabel(left_head, text=tr("Template"), text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12)).pack(side="right", padx=(0, 8))
 
         # both boxes sit in the same grid row, the strips below them in the next one: equal heights
         body.grid_rowconfigure(2, weight=0)
@@ -196,22 +197,23 @@ class AnswerWindow:
 
         src = ctk.CTkFrame(body, fg_color="transparent", height=36)
         src.grid(row=2, column=0, sticky="ew", padx=(0, 10), pady=(8, 0))
-        ctk.CTkLabel(src, text="Fill from", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12)).pack(side="left", padx=(0, 8))
-        for text, cmd in (("Note", self._pick_note), ("AI", self._pick_ai), ("Blank", self._pick_blank)):
+        ctk.CTkLabel(src, text=tr("Fill from"), text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12)).pack(side="left", padx=(0, 8))
+        for key, text, cmd in (("note", tr("Note"), self._pick_note), ("ai", tr("AI"), self._pick_ai),
+                               ("blank", tr("Blank"), self._pick_blank)):
             b = ctk.CTkButton(src, text=text, width=64, height=28, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER, command=cmd)
             b.pack(side="left", padx=(0, 6))
-            setattr(self, f"btn_fill_{text.lower()}", b)
+            setattr(self, f"btn_fill_{key}", b)
         # which AI assistant answers here (only while AI is on and more than one is saved)
         self.assistant_box = ctk.CTkFrame(src, fg_color="transparent")
-        ctk.CTkLabel(self.assistant_box, text="Assistant", text_color=theme.TEXT_MUTED,
+        ctk.CTkLabel(self.assistant_box, text=tr("Assistant"), text_color=theme.TEXT_MUTED,
                      font=ctk.CTkFont(size=12)).pack(side="left", padx=(10, 6))
         self.combo_assistant = ctk.CTkComboBox(self.assistant_box, values=[""], width=190, height=28,
                                                command=self._on_assistant_chosen)
         self.combo_assistant.pack(side="left")
 
         # right column
-        ctk.CTkLabel(body, text="Message preview", font=ctk.CTkFont(weight="bold")).grid(row=0, column=1, sticky="w", padx=(10, 0))
-        self.txt_preview = ctk.CTkTextbox(body, wrap="word", fg_color=_PANEL, text_color="#d4d4d8")
+        ctk.CTkLabel(body, text=tr("Message preview"), font=ctk.CTkFont(weight="bold")).grid(row=0, column=1, sticky="w", padx=(10, 0))
+        self.txt_preview = ctk.CTkTextbox(body, wrap="word", fg_color=_PANEL, text_color=("#27272a", "#d4d4d8"))
         self.txt_preview.grid(row=1, column=1, sticky="nsew", padx=(10, 0), pady=(8, 0))
         self.txt_preview.configure(state="disabled")
         self.lbl_sendto = ctk.CTkLabel(body, text="", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12), anchor="w", height=36)
@@ -287,8 +289,8 @@ class AnswerWindow:
             url = ""
         self.lbl_owner.bind("<Button-1>", lambda _e: webbrowser.open(url) if url else None)
 
-        self.btn_send.configure(text="Send answer & log" if send_log else "Send answer")
-        self.btn_skip.configure(text="Skip answer & log" if send_log else "Skip")
+        self.btn_send.configure(text=tr("Send answer & log") if send_log else tr("Send answer"))
+        self.btn_skip.configure(text=tr("Skip answer & log") if send_log else tr("Skip"))
         self._set_busy(False)
 
         names = [t.name for t in self.app.config.answer_templates] or ["Default"]
@@ -300,7 +302,7 @@ class AnswerWindow:
         self.txt_answers.delete("1.0", "end")
         source = (self.source or self.app.config.default_answer_source or "note").lower()
         self._refresh_assistant_choice()
-        self.lbl_sendto.configure(text=f"Sent to {owner} through the Geocaching message center." if owner else "")
+        self.lbl_sendto.configure(text=tr("Sent to {owner} through the Geocaching message center.", owner=owner) if owner else "")
         pending_ai = source == "ai" and self._ai_ready()      # AI switched off / no key: use the note
         if self.app.config.ai_features:
             if not self.btn_fill_ai.winfo_manager():
@@ -399,10 +401,10 @@ class AnswerWindow:
         ai_cfg = self._effective_ai()
         if not self._ai_ready():
             messagebox.showinfo(
-                "No AI assistant set up",
-                "AI answers need an AI assistant with an API key.\n\nOpen Config & accounts -> AI Assistant, add a key "
+                tr("No AI assistant set up"),
+                tr("AI answers need an AI assistant with an API key.\n\nOpen Config & accounts -> AI Assistant, add a key "
                 "(free ones: Groq, OpenRouter, Google AI Studio) and press Test AI Connection. Until then use the "
-                "cache note or write the answers yourself.", parent=self.win)
+                "cache note or write the answers yourself."), parent=self.win)
             self._auto_abort("no AI key is set")
             return
         self._mark_source("ai")
@@ -411,7 +413,7 @@ class AnswerWindow:
         prompt_name = matched.ai_prompt if (matched and matched.ai_prompt) else None
 
         self.txt_answers.delete("1.0", "end")
-        self.txt_answers.insert("1.0", "Generating answers with AI…")
+        self.txt_answers.insert("1.0", tr("Generating answers with AI…"))
         self.txt_answers.configure(state="disabled")
         self._set_busy(True)
 
@@ -433,7 +435,7 @@ class AnswerWindow:
                     self._mark_source("note")                 # what is shown now; the next cache tries the AI again
                     self.app.log(f"AI generation failed: {res}", "warning")
                     messagebox.showwarning(
-                        "AI generation", f"Failed to generate answers with AI:\n\n{res}\n\nReverted to the cache note.",
+                        tr("AI generation"), tr("Failed to generate answers with AI:\n\n{res}\n\nReverted to the cache note.", res=res),
                         parent=self.win)
                 self._set_busy(False)
                 self._update_preview()
@@ -517,7 +519,7 @@ class AnswerWindow:
         listing = (d.get("listing") or "").strip()
 
         dlg = ctk.CTkToplevel(self.win or self.app.root)
-        dlg.title(f"Listing and notes: {gc} - {name}")
+        dlg.title(tr("Listing and notes: {gc} - {name}", gc=gc, name=name))
         dlg.geometry("820x680")
         dlg.minsize(600, 450)
         dlg.configure(fg_color=theme.CARD_BG)
@@ -531,15 +533,15 @@ class AnswerWindow:
 
         content = ctk.CTkFrame(dlg, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=20, pady=14)
-        ctk.CTkLabel(content, text="Personal note", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(content, text=tr("Personal note"), font=ctk.CTkFont(weight="bold")).pack(anchor="w")
         txt_note = ctk.CTkTextbox(content, height=100, wrap="word", fg_color=_FIELD)
         txt_note.pack(fill="x", pady=(4, 12))
-        txt_note.insert("1.0", note or "(no personal note)")
+        txt_note.insert("1.0", note or tr("(no personal note)"))
         txt_note.configure(state="disabled")
-        ctk.CTkLabel(content, text="Listing", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(content, text=tr("Listing"), font=ctk.CTkFont(weight="bold")).pack(anchor="w")
         txt_listing = ctk.CTkTextbox(content, wrap="word", fg_color=_FIELD)
         txt_listing.pack(fill="both", expand=True, pady=(4, 0))
-        txt_listing.insert("1.0", listing or "(no listing text available)")
+        txt_listing.insert("1.0", listing or tr("(no listing text available)"))
         txt_listing.configure(state="disabled")
 
         row = ctk.CTkFrame(dlg, fg_color="transparent")
@@ -550,5 +552,5 @@ class AnswerWindow:
             self.app.root.clipboard_append(f"=== {gc}: {name} ===\n\n[Personal note]:\n{note}\n\n[Listing]:\n{listing}")
             self.app.log(f"Copied listing and note for {gc} to clipboard.", "info")
 
-        ctk.CTkButton(row, text="Copy all", width=100, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER, command=copy_all).pack(side="left")
-        ctk.CTkButton(row, text="Close", width=90, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER, command=dlg.destroy).pack(side="right")
+        ctk.CTkButton(row, text=tr("Copy all"), width=100, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER, command=copy_all).pack(side="left")
+        ctk.CTkButton(row, text=tr("Close"), width=90, fg_color=_GREY_BTN, hover_color=_GREY_BTN_HOVER, command=dlg.destroy).pack(side="right")

@@ -212,8 +212,9 @@ class UpdatesConfig:
 
 @dataclass
 class GuiConfig:
-    theme: str = "dark"
+    theme: str = "dark"          # "dark" | "light" | "system"
     color_theme: str = "blue"
+    language: str = ""           # "en" | "cs" | "de"; empty = follow the system language
 
 
 @dataclass
@@ -588,7 +589,8 @@ class ConfigManager:
         raw_gui = data.get("gui", {})
         gui = GuiConfig(
             theme=str(raw_gui.get("theme", "dark")),
-            color_theme=str(raw_gui.get("color_theme", "blue"))
+            color_theme=str(raw_gui.get("color_theme", "blue")),
+            language=str(raw_gui.get("language", "")),
         )
 
         # Geodeep Notes

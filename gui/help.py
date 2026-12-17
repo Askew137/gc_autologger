@@ -8,10 +8,21 @@ All texts live in HELP_TEXTS so they are easy to review and translate in one pla
 
 import customtkinter as ctk
 
+from core import i18n
 from gui import theme
+from core.i18n import tr
 
 # key -> (title, body)
 HELP_TEXTS = {
+    "appearance": (
+        "Appearance & language",
+        "Language – the language of the app's windows, buttons and help texts (English, Czech, German). "
+        "Texts of the live output console, the README and anything you typed yourself (templates, prompts) "
+        "stay as they are.\n\n"
+        "Theme – Dark, Light, or System (follows the colour mode of your operating system).\n\n"
+        "Both settings are saved immediately and applied after the app is restarted (\"Restart now\" appears "
+        "as soon as you change one).",
+    ),
     "action_mode": (
         "Action",
         "Create logs – posts a NEW log for every GC code using the chosen log type, date and text.\n\n"
@@ -35,12 +46,12 @@ HELP_TEXTS = {
         "without sending a message.\n"
         "Send only – just sends the answers; no log is made, changed or published, so log type, date, "
         "template and text are greyed out. Other cache types are skipped.\n\n"
-        "Closed the answer window by accident? Press \"Answer to owner pending\" next to Start / Stop to "
+        "Closed the answer window by accident? Press \"Answer to owner pending\" next to the Start and ■ buttons to "
         "bring it back; the run waits for you.\n\n"
         "Auto-send (tick box in the answer window, always off at the start of a run) – check that the first "
         "answer looks right, tick Auto-send and click Send as usual; all following answers are then sent without "
         "a click. With AI answers it sends only after the AI has produced the text. If an answer is empty or the "
-        "AI fails, auto-send switches itself off and waits for you. Untick it or press Stop to take control.",
+        "AI fails, auto-send switches itself off and waits for you. Untick it or press ■ to take control.",
     ),
     "answer_templates": (
         "Answer templates",
@@ -61,8 +72,7 @@ HELP_TEXTS = {
         "Coordinates – sets the \"corrected coordinates\" of each cache on Geocaching.com from the "
         "GPX/LOC file (e.g. solved mystery caches).\n\n"
         "Personal notes – uploads the note stored in the GPX file into the cache's personal note "
-        "on the website.\n\n"
-        "At least one of the two must be selected.",
+        "on the website.",
     ),
     "coords_mode": (
         "Upload mode",
@@ -76,10 +86,9 @@ HELP_TEXTS = {
         "Loads the caches you logged as found within a date range (a single day by default, or a start and an end date, both inclusive) "
         "into the GC codes box. Handy for editing or deleting a whole day of logs, or for re-using them in "
         "another mode.\n\n"
-        "Extract codes with dates writes the list as sections, one per day:\n"
-        "[13-12-2026]\nGC1ABC GC2DEF\n\n[14-12-2026]\nGC3GHI\n"
-        "Logs are then created (or edited) with the date of their section and the Log date field is greyed out.\n\n"
-        "Cache types switched off with the Cache types icons are skipped.",
+        "Extract codes with dates groups the list by day; logs are then created (or edited) with the date of "
+        "their section and the Log date field is greyed out.\n\n"
+        "Caches filtered out with Cache types are skipped.",
     ),
     "copy_user": (
         "Copy user",
@@ -88,9 +97,9 @@ HELP_TEXTS = {
         "Without Password mode the public search is used. With Password mode the app signs in as "
         "that user to read their log table, which also covers non-public accounts and premium caches. "
         "Only use it with the account owner's consent.\n\n"
-        "Extract codes with dates groups the list by day ([13-12-2026] header, then the codes); each cache "
-        "is later logged with the date of its section and the Log date field is greyed out.\n\n"
-        "Cache types switched off with the Cache types icons are skipped.",
+        "Extract codes with dates groups the list by day; each cache is then logged with the date of its "
+        "section and the Log date field is greyed out.\n\n"
+        "Caches filtered out with Cache types are skipped.",
     ),
     "ignore": (
         "Ignore list",
@@ -98,7 +107,8 @@ HELP_TEXTS = {
         "Geocaching.com).\n\n"
         "Add codes by pasting them or importing a GPX / bookmark list, then Start. Caches that are "
         "already ignored are skipped without any request. \"Fetch ignored caches\" loads your current "
-        "ignore list so you can un-ignore them.",
+        "ignore list so you can un-ignore them.\n\n"
+        "A list named \"ignore\" is shown first in the drop-down of your lists.",
     ),
     "accounts": (
         "Geocaching accounts",
@@ -117,10 +127,9 @@ HELP_TEXTS = {
         "Lit icon – caches of this type are processed.\n"
         "Dark icon – caches of this type are SKIPPED.\n\n"
         "Icons (left to right): Traditional, Multi-cache, Mystery, Letterbox, Wherigo, EarthCache, "
-        "Virtual + Locationless + Webcam (the half-and-half icon), Events (Event, CITO, Mega, Giga, ...). "
-        "When the window is narrow the icons wrap into two rows of four.\n\n"
+        "Non-physical caches (Virtual, Locationless, Webcam), Events (Event, CITO, Mega, Giga, ...).\n\n"
         "\"Select all\" lights every icon, \"Clear all\" darkens them all. The filter applies to creating, editing and deleting logs, "
-        "coordinate upload and Copy user, and is remembered between runs.\n\n"
+        "coordinate upload and Copy user.\n\n"
         "The type comes from the GPX file when it has one, otherwise it is looked up on Geocaching.com "
         "(one extra request per cache). A cache whose type cannot be determined is never skipped.",
     ),
@@ -190,7 +199,9 @@ def show_help(anchor, key: str) -> None:
         if same:
             return
 
-    title, body = HELP_TEXTS.get(key, ("Help", "No help available for this item."))
+    title, body = i18n.help_text(key) or HELP_TEXTS.get(key, ("Help", "No help available for this item."))
+    if i18n.help_text(key) is None:
+        title, body = tr(title), tr(body)
     root = anchor.winfo_toplevel()
 
     win = ctk.CTkToplevel(root)
@@ -207,7 +218,7 @@ def show_help(anchor, key: str) -> None:
     ctk.CTkLabel(
         win, text=body, justify="left", anchor="w", wraplength=380, font=ctk.CTkFont(size=12)
     ).pack(fill="x", padx=18, pady=(0, 10))
-    ctk.CTkButton(win, text="Got it", width=90, command=_close).pack(anchor="e", padx=18, pady=(0, 14))
+    ctk.CTkButton(win, text=tr("Got it"), width=90, command=_close).pack(anchor="e", padx=18, pady=(0, 14))
 
     # Place it just right of the "?" button, kept on screen
     win.update_idletasks()

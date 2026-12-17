@@ -1,0 +1,583 @@
+"""German UI texts. Key = English source text of core.i18n.tr(); placeholders in {braces} must stay unchanged."""
+CATALOG = {}
+HELP = {}
+
+CATALOG.update({
+    "{tokens} tokens": "{tokens} Token",
+    "reasoning effort: {level}": "Denkaufwand: {level}",
+    "0 - thinking off": "0 – Denken aus",
+    "Name:": "Name:",
+    "Provider:": "Anbieter:",
+    "Base URL (optional):": "Basis-URL (optional):",
+    "Model name:": "Modellname:",
+    "API key:": "API-Schlüssel:",
+    "Thinking budget:": "Denk-Budget:",
+    "Choose a model": "Modell auswählen",
+    "Edit AI assistant": "KI-Assistent bearbeiten",
+    "Add AI assistant": "KI-Assistent hinzufügen",
+    "e.g. Groq": "z. B. Groq",
+    "e.g. https://api.groq.com/openai/v1 (empty = OpenAI)": "z. B. https://api.groq.com/openai/v1 (leer = OpenAI)",
+    "e.g. gpt-4o-mini or llama-3.3-70b-versatile": "z. B. gpt-4o-mini oder llama-3.3-70b-versatile",
+    "Load list": "Liste laden",
+    "Paste the API key / token here": "API-Schlüssel / Token hier einfügen",
+    "Test connection": "Verbindung testen",
+    "AI models": "KI-Modelle",
+    "Paste the API key first, the list is read with it.": "Zuerst den API-Schlüssel einfügen, die Liste wird damit abgerufen.",
+    "Loading...": "Lade...",
+    "Asking the service for its models...": "Frage den Dienst nach seinen Modellen...",
+    "Search…": "Suchen…",
+    "AI assistant": "KI-Assistent",
+    "Give the assistant a name.": "Gib dem Assistenten einen Namen.",
+    "There is already an assistant called '{item}'.": "Es gibt bereits einen Assistenten namens '{item}'.",
+    "AI test": "KI-Test",
+    "Enter an API key first.": "Zuerst einen API-Schlüssel eingeben.",
+    "Testing...": "Teste...",
+    "Contacting the AI service...": "Kontaktiere den KI-Dienst...",
+    "low": "niedrig",
+    "medium": "mittel",
+    "high": "hoch",
+    "Only Gemini and OpenAI o-series models use this setting.": "Diese Einstellung nutzen nur Gemini- und OpenAI-o-Modelle.",
+    "Passed on as the reasoning effort (low / medium / high).": "Wird als Denkaufwand weitergegeben (niedrig / mittel / hoch).",
+    "The key is stored in config.json on this computer and sent only to the service above.": "Der Schlüssel wird in config.json auf diesem Computer gespeichert und nur an den oben genannten Dienst gesendet.",
+    "Save": "Speichern",
+    "Cancel": "Abbrechen",
+    "Not used by this model": "Von diesem Modell nicht verwendet",
+    "Not supported by this model": "Von diesem Modell nicht unterstützt",
+    "How many tokens the model may spend thinking before it answers. More is slower and costs more of the free quota; short answers from a listing need little.": "Wie viele Token das Modell zum Nachdenken verwenden darf, bevor es antwortet. Mehr ist langsamer und verbraucht mehr vom kostenlosen Kontingent; kurze Antworten aus einem Listing brauchen wenig.",
+    "{count} models available.": "{count} Modelle verfügbar.",
+    "Failed: {error}": "Fehlgeschlagen: {error}",
+    "Works: {msg}": "Funktioniert: {msg}",
+    "This model always thinks.": "Dieses Modell denkt immer nach.",
+    "Answer to the cache owner": "Antwort an den Cache-Owner",
+    "Generating answers with AI…": "Erzeuge Antworten mit KI…",
+    "Listing and notes: {gc} - {name}": "Listing und Notizen: {gc} - {name}",
+    "Listing and notes": "Listing und Notizen",
+    "Copy listing": "Listing kopieren",
+    "Auto-send": "Automatisch senden",
+    "Send answer": "Antwort senden",
+    "Skip": "Überspringen",
+    "Note": "Notiz",
+    "AI": "KI",
+    "Blank": "Leer",
+    "No AI assistant set up": "Kein KI-Assistent eingerichtet",
+    "AI answers need an AI assistant with an API key.\n\nOpen Config & accounts -> AI Assistant, add a key (free ones: Groq, OpenRouter, Google AI Studio) and press Test AI Connection. Until then use the cache note or write the answers yourself.": "KI-Antworten brauchen einen KI-Assistenten mit API-Schlüssel.\n\nÖffne Einstellungen & Konten -> KI-Assistent, füge einen Schlüssel hinzu (kostenlose: Groq, OpenRouter, Google AI Studio) und drücke Verbindung testen. Bis dahin die Cache-Notiz verwenden oder die Antworten selbst schreiben.",
+    "(no personal note)": "(keine persönliche Notiz)",
+    "(no listing text available)": "(kein Listing-Text verfügbar)",
+    "Send answer & log": "Antwort senden und loggen",
+    "Skip answer & log": "Antwort überspringen und loggen",
+    "Sent to {owner} through the Geocaching message center.": "An {owner} über das Nachrichtenzentrum von Geocaching gesendet.",
+    "Owner": "Owner",
+    "Your answers": "Deine Antworten",
+    "Template": "Vorlage",
+    "Fill from": "Füllen aus",
+    "Assistant": "Assistent",
+    "Message preview": "Nachrichtenvorschau",
+    "AI generation": "KI-Erzeugung",
+    "Failed to generate answers with AI:\n\n{res}\n\nReverted to the cache note.": "Die Antworten konnten nicht mit KI erzeugt werden:\n\n{res}\n\nZurück auf die Cache-Notiz gesetzt.",
+    "Personal note": "Persönliche Notiz",
+    "Listing": "Listing",
+    "Copy all": "Alles kopieren",
+    "Close": "Schließen",
+    "[Keep original]": "[Unverändert]",
+    "Bulk log caches": "Massen-Loggen",
+    "Upload coordinates": "Koordinaten hochladen",
+    "Ignore list": "Ignorierliste",
+    "Config & accounts": "Einstellungen & Konten",
+    "GC Autologger v{APP_VERSION}": "GC Autologger v{APP_VERSION}",
+    "GC Autologger - setup required": "GC Autologger – Einrichtung erforderlich",
+    "▶ Resume upload": "▶ Hochladen fortsetzen",
+    "Discard": "Verwerfen",
+    "Create logs": "Logs erstellen",
+    "▶ Resume logging": "▶ Loggen fortsetzen",
+    "Open answer window": "Antwortfenster öffnen",
+    "Ignore list management (Add / Remove caches)": "Ignorierliste verwalten (Caches hinzufügen / entfernen)",
+    "Geocaching accounts": "Geocaching-Konten",
+    "Log templates": "Log-Vorlagen",
+    "Answer templates (EarthCache / Virtual)": "Antwortvorlagen (EarthCache / Virtual)",
+    "AI Assistant (EarthCache / Virtual Answers)": "KI-Assistent (Antworten für EarthCache / Virtual)",
+    "Geodeep notes": "Geodeep-Notizen",
+    "Safety & anti-detection pacing": "Sicherheit & Abstände gegen Erkennung",
+    "Configuration file": "Konfigurationsdatei",
+    "Appearance & language": "Darstellung & Sprache",
+    "Edit account": "Konto bearbeiten",
+    "Discard checkpoint": "Zwischenstand verwerfen",
+    "Discard progress from the unfinished upload?": "Fortschritt des unfertigen Hochladens verwerfen?",
+    "Discard progress from the unfinished bulk logging?": "Fortschritt des unfertigen Massen-Loggens verwerfen?",
+    "Import caches from Geocaching List": "Caches aus einer Geocaching-Liste importieren",
+    "Copy user": "Benutzer kopieren",
+    "My finds": "Meine Funde",
+    "Date": "Datum",
+    "End date": "Enddatum",
+    "Caches loaded": "Caches geladen",
+    "Loaded {count} caches into the GC codes box.": "{count} Caches wurden in das GC-Code-Feld geladen.",
+    "Delete account": "Konto löschen",
+    "Remove this account from configuration?": "Dieses Konto aus der Konfiguration entfernen?",
+    "Edit template": "Vorlage bearbeiten",
+    "Add Answer Template": "Antwortvorlage hinzufügen",
+    "Edit Answer Template": "Antwortvorlage bearbeiten",
+    "Add AI System Prompt": "KI-System-Prompt hinzufügen",
+    "Edit System Prompt": "System-Prompt bearbeiten",
+    "Reset prompts": "Prompts zurücksetzen",
+    "Reset all system prompts to default (🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch)?": "Alle System-Prompts auf Standard zurücksetzen (🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch)?",
+    "{status}: {success} OK, {failed} failed": "{status}: {success} OK, {failed} fehlgeschlagen",
+    "{title} Error": "{title} – Fehler",
+    "An unexpected error occurred during {title}:\n\n{error_msg}": "Bei „{title}“ ist ein unerwarteter Fehler aufgetreten:\n\n{error_msg}",
+    "CustomTkinter is required for the modern GUI.": "Für die moderne Oberfläche wird CustomTkinter benötigt.",
+    "Please run the following command in your terminal:\n\npip install -r requirements.txt\n(or: pip install customtkinter requests Pillow)": "Bitte führe im Terminal diesen Befehl aus:\n\npip install -r requirements.txt\n(oder: pip install customtkinter requests Pillow)",
+    "OK / Exit": "OK / Beenden",
+    "● Connecting...": "● Verbinde...",
+    "Login / re-auth": "Anmelden / erneut",
+    "No accounts": "Keine Konten",
+    "Active account:": "Aktives Konto:",
+    "Select GPX/LOC file(s)...": "GPX/LOC-Dateien auswählen...",
+    "Upload personal notes": "Persönliche Notizen hochladen",
+    "Upload mode:": "Upload-Modus:",
+    "Complete overwrite (always upload / replace on web)": "Komplett überschreiben (immer hochladen / im Web ersetzen)",
+    "Only unmodified (skip caches already set on web)": "Nur unveränderte (Caches überspringen, die im Web schon Koordinaten haben)",
+    "No GPX file loaded yet. Choose a file or folder above.": "Noch keine GPX-Datei geladen. Wähle oben eine Datei oder einen Ordner.",
+    "▶ Start upload": "▶ Upload starten",
+    "Permanently deletes all your logs on the listed GC codes.": "Löscht alle deine Logs bei den aufgeführten GC-Codes dauerhaft.",
+    "Log type:": "Log-Typ:",
+    "Log date:": "Log-Datum:",
+    "DD-MM-YYYY": "TT-MM-JJJJ",
+    "Today": "Heute",
+})
+
+CATALOG.update({
+    "Template:": "Vorlage:",
+    "Log text:": "Log-Text:",
+    "Cache types:": "Cache-Typen:",
+    "Send answers:": "Antworten:",
+    "▶ Start bulk logging": "▶ Massen-Loggen starten",
+    "Empty source list on ignore": "Quellliste beim Ignorieren leeren",
+    "Current version: v{APP_VERSION}": "Aktuelle Version: v{APP_VERSION}",
+    "Check for updates automatically on startup": "Beim Start automatisch nach Updates suchen",
+    "Check for updates now": "Jetzt nach Updates suchen",
+    "Status: Not checked yet": "Status: Noch nicht geprüft",
+    "New version available!": "Neue Version verfügbar!",
+    "Download and install update": "Update herunterladen und installieren",
+    "Release notes on GitHub": "Versionshinweise auf GitHub",
+    "Restart application now": "Anwendung jetzt neu starten",
+    "Username": "Benutzername",
+    "Password (optional)": "Passwort (optional)",
+    "New log template text...": "Text der neuen Log-Vorlage...",
+    "Templates for sending answers to cache owners. Use [...] where answers will be inserted, and {username} for your username.": "Vorlagen für Nachrichten mit Antworten an Cache-Owner. Schreibe [...] dorthin, wo die Antworten eingefügt werden, und {username} für deinen Benutzernamen.",
+    "Save several AI assistants and choose the default one. Works with Google Gemini and any OpenAI-compatible service (OpenAI, Groq, OpenRouter, MetaCentrum, xAI Grok ...). Drag to reorder.": "Speichere mehrere KI-Assistenten und wähle den Standard aus. Funktioniert mit Google Gemini und jedem OpenAI-kompatiblen Dienst (OpenAI, Groq, OpenRouter, MetaCentrum, xAI Grok ...). Reihenfolge per Ziehen ändern.",
+    "Date added": "Hinzugefügt am",
+    "Drive in": "Anfahrt mit dem Auto",
+    "Verified": "Verifiziert",
+    "Notes": "Notizen",
+    "Tip: If you are not sure what you are doing, do not modify these values. The default timings are carefully tuned to prevent rate limits and bot challenges.": "Tipp: Wenn du dir nicht sicher bist, ändere diese Werte nicht. Die Standardzeiten sind sorgfältig abgestimmt, damit weder Anfragelimits noch Bot-Prüfungen ausgelöst werden.",
+    "Copy config file path": "Pfad der Konfigurationsdatei kopieren",
+    "Copied ✓": "Kopiert ✓",
+    "Default account": "Standardkonto",
+    "Ready": "Bereit",
+    "ETA: --:--": "Verbleibend: --:--",
+    "Export": "Exportieren",
+    "Log is currently empty.": "Das Protokoll ist derzeit leer.",
+    "Log successfully exported to:\n{path}": "Protokoll erfolgreich exportiert nach:\n{path}",
+    "Login": "Anmeldung",
+    "Please select or add an account first.": "Bitte zuerst ein Konto auswählen oder hinzufügen.",
+    "Account '{username}' has no password configured. Passwordless accounts can only be used as copy targets.": "Für das Konto '{username}' ist kein Passwort hinterlegt. Konten ohne Passwort können nur als Kopierquelle verwendet werden.",
+    "Select GPX / LOC file(s)": "GPX- / LOC-Dateien auswählen",
+    "Loaded {count} caches ({with_coords} with coords, {notes_count} with notes){filter_msg}.": "{count} Caches geladen ({with_coords} mit Koordinaten, {notes_count} mit Notizen){filter_msg}.",
+    "Upload": "Hochladen",
+    "No waypoints loaded. Choose a GPX file first.": "Keine Wegpunkte geladen. Wähle zuerst eine GPX-Datei.",
+    "Please select at least one item to upload (Coordinates or Personal notes).": "Bitte mindestens einen Eintrag zum Hochladen auswählen (Koordinaten oder persönliche Notizen).",
+    "https://www.geocaching.com/plan/lists/BMDQMZP or BMDQMZP": "https://www.geocaching.com/plan/lists/BMDQMZP oder BMDQMZP",
+    "Refresh": "Aktualisieren",
+    "Fetch caches": "Caches abrufen",
+    "Log caches": "Caches loggen",
+    "No valid GC codes found. Please paste GC codes or import a GPX.": "Keine gültigen GC-Codes gefunden. Bitte GC-Codes einfügen oder eine GPX-Datei importieren.",
+    "Log the same caches as another user": "Dieselben Caches wie ein anderer Benutzer loggen",
+    "Load my finds from a date range": "Meine Funde aus einem Zeitraum laden",
+    "[Custom user...]": "[Anderer Benutzer...]",
+    "Select GPX / LOC file(s) to import": "GPX- / LOC-Dateien zum Importieren auswählen",
+    "Ignore": "Ignorieren",
+    "No GC codes found to ignore.": "Keine GC-Codes zum Ignorieren gefunden.",
+    "Confirm": "Bestätigen",
+    "Add {count} caches to Ignore list?{confirm_extra}": "{count} Caches zur Ignorierliste hinzufügen?{confirm_extra}",
+    "Un-ignore": "Nicht mehr ignorieren",
+    "No GC codes found to un-ignore.": "Keine GC-Codes gefunden, die nicht mehr ignoriert werden sollen.",
+    "Remove {count} caches from Ignore list (un-ignore)?": "{count} Caches aus der Ignorierliste entfernen?",
+    "Session invalid": "Sitzung ungültig",
+    "Please log in first to fetch ignored caches.": "Bitte zuerst anmelden, um ignorierte Caches abzurufen.",
+    "Preparing...": "Bereite vor...",
+    "Starting download from GitHub...": "Starte Download von GitHub...",
+    "Account": "Konto",
+    "Username is required.": "Der Benutzername ist erforderlich.",
+    "Log template": "Log-Vorlage",
+    "Template text cannot be empty.": "Der Vorlagentext darf nicht leer sein.",
+    "This template already exists.": "Diese Vorlage existiert bereits.",
+    "Delete template": "Vorlage löschen",
+    "Remove this template?\n\"{display_snip}\"": "Diese Vorlage entfernen?\n\"{display_snip}\"",
+    "e.g. S partou": "z. B. Mit Freunden",
+    "Remove answer template '{name}'?": "Antwortvorlage '{name}' entfernen?",
+    "e.g. 🇫🇷 Français": "z. B. 🇫🇷 Français",
+    "Delete prompt": "Prompt löschen",
+    "Remove system prompt '{name}'?": "System-Prompt '{name}' entfernen?",
+    "Delete assistant": "Assistent löschen",
+    "Delete the AI assistant '{name}' including its API key?": "KI-Assistent '{name}' samt API-Schlüssel löschen?",
+    "The default AI assistant has no API key yet, so the cache note stays the default source. Add a key (Edit on the assistant) and choose AI again.": "Der Standard-KI-Assistent hat noch keinen API-Schlüssel, daher bleibt die Cache-Notiz die Standardquelle. Füge einen Schlüssel hinzu (Bearbeiten beim Assistenten) und wähle KI erneut.",
+    "Stopped": "Gestoppt",
+    "Done": "Fertig",
+    "Operation complete": "Vorgang abgeschlossen",
+    "{title} complete!": "{title} – abgeschlossen!",
+    "{title} completed with errors": "{title} – mit Fehlern abgeschlossen",
+    "Exit": "Beenden",
+    "An operation is currently running. Stop and exit?": "Es läuft gerade ein Vorgang. Stoppen und beenden?",
+    "Edit logs": "Logs bearbeiten",
+    "Send drafts": "Entwürfe senden",
+    "Delete logs": "Logs löschen",
+    "▶ Delete logs": "▶ Logs löschen",
+    "Restart": "Neustart",
+    "An operation is currently running. Stop it and restart?": "Es läuft gerade ein Vorgang. Stoppen und neu starten?",
+    "(DEFAULT)": "(STANDARD)",
+    "[Copy only / no pwd]": "[nur Kopieren / ohne Passwort]",
+    "Delete": "Löschen",
+    "Edit": "Bearbeiten",
+    "Username cannot be empty.": "Der Benutzername darf nicht leer sein.",
+    "No files selected or path not found.": "Keine Dateien ausgewählt oder Pfad nicht gefunden.",
+    "Resume upload": "Hochladen fortsetzen",
+    "Source file was moved or deleted:\n{file_path}\nPlease re-select the file.": "Die Quelldatei wurde verschoben oder gelöscht:\n{file_path}\nBitte die Datei erneut auswählen.",
+    "-- Select from profile lists --": "-- Aus Profillisten wählen --",
+    "Empty list after ignoring (remove items from list)": "Liste nach dem Ignorieren leeren (Einträge aus der Liste entfernen)",
+    "Loading lists from profile...": "Lade Listen aus dem Profil...",
+    "Fetching geocaches from list {ref_code}...": "Rufe Caches aus der Liste {ref_code} ab...",
+    "Log date": "Log-Datum",
+    "A log cannot be dated in the future.": "Ein Log kann nicht in der Zukunft datiert werden.",
+    "Confirm delete logs": "Löschen der Logs bestätigen",
+    "Are you sure you want to permanently delete your log(s) for {count} cache(s)?\n\nThis cannot be undone. Continue?": "Möchtest du deine Logs bei {count} Cache(s) wirklich dauerhaft löschen?\n\nDas kann nicht rückgängig gemacht werden. Fortfahren?",
+    "Warning": "Warnung",
+    "You selected 'Needs archive'. This alerts reviewers to ALL listed caches. Continue?": "Du hast „Benötigt Archivierung“ gewählt. Damit werden die Reviewer auf ALLE aufgeführten Caches aufmerksam gemacht. Fortfahren?",
+    "Password mode": "Passwort-Modus",
+    "Username to copy from": "Benutzer, von dem kopiert wird",
+    "Target password:": "Passwort des Zielkontos:",
+    "(Account password)": "(Kontopasswort)",
+    "Enter the dates as DD-MM-YYYY.": "Gib die Daten als TT-MM-JJJJ ein.",
+    "The end date cannot be earlier than the start date.": "Das Enddatum darf nicht vor dem Startdatum liegen.",
+    "Import": "Importieren",
+    "No GC codes found in selected file(s).": "In den ausgewählten Dateien wurden keine GC-Codes gefunden.",
+    "Checking GitHub...": "Prüfe GitHub...",
+    "Connecting to GitHub...": "Verbinde mit GitHub...",
+    "Released on: {date}": "Veröffentlicht am: {date}",
+    "(Default / First prompt)": "(Standard / erster Prompt)",
+    "Answer Template": "Antwortvorlage",
+    "Template name cannot be empty.": "Der Vorlagenname darf nicht leer sein.",
+    "A template named '{name}' already exists.": "Eine Vorlage namens '{name}' existiert bereits.",
+    "You must keep at least one answer template configured.": "Mindestens eine Antwortvorlage muss eingerichtet bleiben.",
+    "System Prompt": "System-Prompt",
+    "Prompt name cannot be empty.": "Der Prompt-Name darf nicht leer sein.",
+    "Prompt text cannot be empty.": "Der Prompt-Text darf nicht leer sein.",
+    "A prompt named '{name}' already exists.": "Ein Prompt namens '{name}' existiert bereits.",
+    "You must keep at least one system prompt configured.": "Mindestens ein System-Prompt muss eingerichtet bleiben.",
+    "The default assistant has no API key yet, so AI answers are off (the cache note is used instead). Press Edit, choose the provider and paste Base URL, model and key (free keys: Groq, OpenRouter, Google AI Studio). Press ? for step-by-step help.": "Der Standardassistent hat noch keinen API-Schlüssel, daher sind KI-Antworten aus (stattdessen wird die Cache-Notiz verwendet). Drücke Bearbeiten, wähle den Anbieter und füge Basis-URL, Modell und Schlüssel ein (kostenlose Schlüssel: Groq, OpenRouter, Google AI Studio). Eine Schritt-für-Schritt-Hilfe findest du hinter dem ?.",
+    "Answer to owner pending: {gc}": "Antwort an den Owner ausstehend: {gc}",
+    "Auto-sending answers to cache owners...": "Sende Antworten automatisch an die Cache-Owner...",
+    "ETA: {m:02d}m {s:02d}s": "Verbleibend: {m:02d} min {s:02d} s",
+    "Error: {item}": "Fehler: {item}",
+    "OK": "OK",
+    "GC Autologger": "GC Autologger",
+    "GPX / LOC source:": "GPX- / LOC-Quelle:",
+    "Browse file(s)": "Dateien durchsuchen",
+    "Load items": "Einträge laden",
+    "Upload data:": "Daten hochladen:",
+    "Action:": "Aktion:",
+    "Target GC codes (from GPX or paste here):": "Ziel-GC-Codes (aus GPX oder hier einfügen):",
+})
+
+CATALOG.update({
+    "Import from GPX": "GPX-Import",
+    "Import from List": "Listen-Import",
+    "Clear codes": "Leeren",
+    "Drafts are loaded from your Geocaching.com account.": "Entwürfe werden aus deinem Geocaching.com-Konto geladen.",
+    "Keep original": "Unverändert",
+    "Fetch ignored caches": "Ignorierte Caches abrufen",
+    "GC codes to process (from imported files or paste here):": "Zu verarbeitende GC-Codes (aus importierten Dateien oder hier einfügen):",
+    "Add to ignore list": "Zur Ignorierliste hinzufügen",
+    "Remove from ignore list": "Aus der Ignorierliste entfernen",
+    "Application updates": "Anwendungs-Updates",
+    "+ Add account": "+ Konto hinzufügen",
+    "+ Add log template": "+ Log-Vorlage hinzufügen",
+    "+ Add answer template": "+ Antwortvorlage hinzufügen",
+    "Enable AI (answer drafting with an AI assistant)": "KI aktivieren (Antwortentwürfe mit einem KI-Assistenten)",
+    "+ Add assistant": "+ Assistent hinzufügen",
+    "Default source:": "Standardquelle:",
+    "AI System Prompts (Multilingual / Custom):": "KI-System-Prompts (mehrsprachig / eigene):",
+    "Manage system prompts for different languages. You can assign a specific prompt to each Answer Template.": "Verwalte System-Prompts für verschiedene Sprachen. Jeder Antwortvorlage kannst du einen bestimmten Prompt zuweisen.",
+    "+ Add system prompt": "+ System-Prompt hinzufügen",
+    "↺ Reset default prompts": "↺ Standard-Prompts zurücksetzen",
+    "Select which fields from Geodeep notes to include in personal notes uploaded to the web.\nLeaving all options unchecked copies notes as-is without any modifications.": "Wähle, welche Felder aus den Geodeep-Notizen in die ins Web hochgeladenen persönlichen Notizen übernommen werden.\nSind alle Optionen abgewählt, werden die Notizen unverändert kopiert.",
+    "Min delay (sec):": "Min. Verzögerung (s):",
+    "Max delay (sec):": "Max. Verzögerung (s):",
+    "Breather interval (every N caches):": "Pausenintervall (alle N Caches):",
+    "Breather duration (sec):": "Pausendauer (s):",
+    "Set defaults": "Standardwerte",
+    "Language:": "Sprache:",
+    "Theme:": "Design:",
+    "The change is applied after restarting the app.": "Die Änderung wird nach einem Neustart der App wirksam.",
+    "Restart now": "Jetzt neu starten",
+    "Set default": "Als Standard festlegen",
+    "Edit account '{username}'": "Konto '{username}' bearbeiten",
+    "Username:": "Benutzername:",
+    "Password:": "Passwort:",
+    "Live output console:": "Live-Ausgabekonsole:",
+    "Clear": "Leeren",
+    "Export log": "Protokoll exportieren",
+    "● Authenticating...": "● Authentifiziere...",
+    "● Connecting as {username}...": "● Verbinde als {username}...",
+    "GPX & LOC files": "GPX- und LOC-Dateien",
+    "All files": "Alle Dateien",
+    "Text files": "Textdateien",
+    "URL or list code:": "URL oder Listencode:",
+    "Or select from your profile lists:": "Oder aus deinen Profillisten wählen:",
+    "Please enter a valid list URL or code (e.g. BMDQMZP).": "Bitte eine gültige Listen-URL oder einen gültigen Code eingeben (z. B. BMDQMZP).",
+    "Enter the log date as DD-MM-YYYY (or leave it empty to keep the original).": "Gib das Log-Datum als TT-MM-JJJJ ein (oder lasse es leer, um das Original beizubehalten).",
+    "Start date": "Startdatum",
+    "Enter date range": "Zeitraum eingeben",
+    "Extract codes with dates": "Codes samt Datum auslesen",
+    "Enter a target username.": "Gib einen Ziel-Benutzernamen ein.",
+    "Password mode is enabled, but no password was entered.\nPlease enter a password or uncheck Password mode.": "Der Passwort-Modus ist aktiv, aber es wurde kein Passwort eingegeben.\nBitte ein Passwort eingeben oder den Passwort-Modus abwählen.",
+    "Select or log in to an account first.": "Wähle zuerst ein Konto aus oder melde dich an.",
+    "No release info found on GitHub.": "Auf GitHub wurden keine Release-Informationen gefunden.",
+    "Update available: v{version} (released {published_at})": "Update verfügbar: v{version} (veröffentlicht {published_at})",
+    "New version available: v{version} ({title})": "Neue Version verfügbar: v{version} ({title})",
+    "Application is up to date (v{APP_VERSION}).": "Die Anwendung ist aktuell (v{APP_VERSION}).",
+    "Retry update": "Update erneut versuchen",
+    "Template Name (e.g. Solo, S partou, Deutsch):": "Vorlagenname (z. B. Solo, S partou, Deutsch):",
+    "Opening of the message ({gccode}, {cachename}; empty = none):": "Nachrichtenanfang ({gccode}, {cachename}; leer = keiner):",
+    "Template Text (use [...] for answers, {username} for username):": "Vorlagentext ([...] = Platz für die Antworten, {username} = Benutzername):",
+    "Edit Template '{name}'": "Vorlage '{name}' bearbeiten",
+    "Template Name:": "Vorlagenname:",
+    "Prompt Name (e.g. 🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch, Custom):": "Prompt-Name (z. B. 🇨🇿 Čeština, 🇬🇧 English, 🇩🇪 Deutsch, eigener):",
+    "System Prompt Text:": "System-Prompt-Text:",
+    "Edit Prompt '{name}'": "Prompt '{name}' bearbeiten",
+    "Prompt Name:": "Prompt-Name:",
+    "{name} (DEFAULT)": "{name} (STANDARD)",
+    "default model": "Standardmodell",
+    "ETA: 00:00": "Verbleibend: 00:00",
+    "GC Autologger - config.json": "GC Autologger – config.json",
+    "▶ Start editing logs": "▶ Log-Bearbeitung starten",
+    "▶ Start sending drafts": "▶ Entwürfe senden",
+    "No accounts registered. Add one below.": "Keine Konten registriert. Füge unten eines hinzu.",
+    "● Connected as {username}": "● Verbunden als {username}",
+    "● Login failed": "● Anmeldung fehlgeschlagen",
+    "Login failed": "Anmeldung fehlgeschlagen",
+    "● Not connected": "● Nicht verbunden",
+    "Select account:": "Konto auswählen:",
+    "Needed for non-public accounts, or to copy premium caches as a non-premium member.": "Nötig bei nicht öffentlichen Konten oder um Premium-Caches ohne Premium-Mitgliedschaft zu kopieren.",
+    "Target username:": "Ziel-Benutzername:",
+    "Account:": "Konto:",
+    "Fetch & load": "Abrufen und laden",
+    "Fetch & prepare logs": "Abrufen und Logs vorbereiten",
+    "No templates configured. Add one below.": "Keine Vorlagen vorhanden. Füge unten eine hinzu.",
+    "No answer templates configured. Add one below.": "Keine Antwortvorlagen vorhanden. Füge unten eine hinzu.",
+    "Assigned AI System Prompt (optional):": "Zugewiesener KI-System-Prompt (optional):",
+    "No system prompts configured. Click 'Reset to defaults'.": "Keine System-Prompts vorhanden. Klicke auf „Auf Standard zurücksetzen“.",
+    "Show": "Anzeigen",
+    "Hide": "Verbergen",
+    "• Succeeded: {success}": "• Erfolgreich: {success}",
+    "• Failed: {failed}": "• Fehlgeschlagen: {failed}",
+    "• Elapsed time: {elapsed:.1f}s": "• Dauer: {elapsed:.1f} s",
+    "● Error": "● Fehler",
+    "Could not authenticate as '{username}':\n\n{msg}": "Authentifizierung als '{username}' nicht möglich:\n\n{msg}",
+    "No lists found or not logged in.": "Keine Listen gefunden oder nicht angemeldet.",
+    "Error loading lists: {msg}": "Fehler beim Laden der Listen: {msg}",
+    "(not logged in)": "(nicht angemeldet)",
+    "no API key": "kein API-Schlüssel",
+    "• Skipped (Already modified): {skipped}": "• Übersprungen (bereits geändert): {skipped}",
+    "● No account": "● Kein Konto",
+    "Loaded {count} list(s) from profile.": "{count} Liste(n) aus dem Profil geladen.",
+    "No caches found in list {ref_code}.": "In der Liste {ref_code} wurden keine Caches gefunden.",
+    "Error fetching caches: {msg}": "Fehler beim Abrufen der Caches: {msg}",
+    "Loaded {count} list(s). Pre-selected '{item}'.": "{count} Liste(n) geladen. '{item}' vorausgewählt.",
+    "Select all": "Alle auswählen",
+    "Clear all": "Alle abwählen",
+    "Got it": "Verstanden",
+    "Dark": "Dunkel",
+    "Light": "Hell",
+    "System": "System",
+    "Off": "Aus",
+    "Send & log": "Senden + Log",
+    "Send & edit": "Senden + ändern",
+    "Send & publish": "Senden + posten",
+    "Send only": "Nur senden",
+    "Found it": "Gefunden",
+    "Didn't find it": "Nicht gefunden",
+    "Write note": "Hinweis schreiben",
+    "Needs maintenance": "Benötigt Wartung",
+    "Needs archive": "Benötigt Archivierung",
+    "Bulk logging": "Massen-Loggen",
+    "Coordinates upload": "Koordinaten-Upload",
+    "Bulk delete logs": "Logs massenhaft löschen",
+    "Bulk edit logs": "Logs massenhaft bearbeiten",
+    "Bulk send drafts": "Entwürfe massenhaft senden",
+    "Un-ignore list": "Ignorieren aufheben",
+})
+
+HELP.update({
+    "appearance": (
+        "Darstellung & Sprache",
+        "Sprache – die Sprache der Fenster, Schaltflächen und Hilfetexte der App (Englisch, Tschechisch, Deutsch). "
+        "Texte der Live-Ausgabekonsole, die README und alles, was du selbst geschrieben hast (Vorlagen, Prompts), "
+        "bleiben unverändert.\n\n"
+        "Design – Dunkel, Hell oder System (folgt dem Farbmodus deines Betriebssystems).\n\n"
+        "Beide Einstellungen werden sofort gespeichert und nach einem Neustart der App wirksam (sobald du etwas "
+        "änderst, erscheint „Jetzt neu starten“).",
+    ),
+    "action_mode": (
+        "Aktion",
+        "Logs erstellen – veröffentlicht für jeden GC-Code einen NEUEN Log mit dem gewählten Log-Typ, Datum und Text.\n\n"
+        "Logs bearbeiten – ändert DEINEN BESTEHENDEN Log bei jedem Cache. Lass ein Feld auf „[Original beibehalten]“ "
+        "(Datum leer), um den alten Wert zu behalten.\n\n"
+        "Entwürfe senden – veröffentlicht die Log-Entwürfe, die in deinem Geocaching.com-Konto warten. Wie bei "
+        "„Logs bearbeiten“ kann jedes Feld gesetzt oder auf „[Original beibehalten]“ gelassen werden; beibehaltene "
+        "Felder bleiben genau so, wie du sie in der Geocaching-App geschrieben hast. Geänderte Felder werden direkt "
+        "nach der Veröffentlichung auf den Log angewendet.\n\n"
+        "Logs löschen – löscht deine Logs bei diesen Caches dauerhaft. Es wird vorher um Bestätigung gebeten.",
+    ),
+    "send_answers": (
+        "Antworten senden",
+        "Bei EarthCaches und Virtual Caches musst du dem Owner Antworten schicken. Diese Zeile ist nur aktiv, "
+        "solange das Symbol für EarthCache oder Virtual Cache leuchtet.\n\n"
+        "Aus – es wird nichts gesendet.\n"
+        "Senden + Log (ändern / posten) – bei jedem EarthCache oder Virtual Cache öffnet sich ein "
+        "Antwortfenster mit dem Owner, deiner persönlichen Notiz und dem Listing. Du bearbeitest die Antworten (oder "
+        "lässt sie von der KI erzeugen), wählst eine Vorlage und drückst Senden. Die Antworten gehen über das "
+        "Nachrichtenzentrum von Geocaching an den Owner und ERST DANACH wird der Log erstellt, sodass nie ein "
+        "öffentlicher Log ohne seine Antworten entsteht. Kann die Nachricht nicht gesendet werden, wird der Log NICHT "
+        "erstellt und der Cache als fehlgeschlagen gemeldet. „Überspringen“ erstellt den Log ohne Nachricht.\n"
+        "Nur senden – sendet nur die Antworten; es wird kein Log erstellt, geändert oder veröffentlicht, daher sind "
+        "Log-Typ, Datum, Vorlage und Text ausgegraut. Andere Cache-Typen werden übersprungen.\n\n"
+        "Das Antwortfenster versehentlich geschlossen? Drücke „Antwort an den Owner ausstehend“ neben den Schaltflächen Start und ■, "
+        "um es zurückzuholen; der Durchlauf wartet auf dich.\n\n"
+        "Automatisch senden (Kontrollkästchen im Antwortfenster, zu Beginn eines Durchlaufs immer aus) – prüfe, ob die "
+        "erste Antwort gut aussieht, setze den Haken bei Automatisch senden und klicke wie gewohnt auf Senden; alle "
+        "folgenden Antworten werden dann ohne Klick gesendet. Bei KI-Antworten wird erst gesendet, nachdem die KI den "
+        "Text erzeugt hat. Ist eine Antwort leer oder schlägt die KI fehl, schaltet sich das automatische Senden selbst "
+        "aus und wartet auf dich. Haken entfernen oder ■ drücken, um wieder selbst die Kontrolle zu übernehmen.",
+    ),
+    "answer_templates": (
+        "Antwortvorlagen",
+        "Der Rahmentext der Nachricht an den Owner. Platzhalter:\n\n"
+        "[...]  oder  {answers} – wird durch deine Antworten ersetzt\n"
+        "{username} – dein Geocaching-Benutzername\n"
+        "{gccode} – der GC-Code\n"
+        "{cachename} – der Cache-Name\n\n"
+        "Nachrichtenanfang – der Text vor der Nachricht; standardmäßig „Regarding {gccode}: {cachename} – “, derselbe "
+        "Anfang, den auch die Geocaching-Website verwendet, damit der Owner weiß, um welchen Cache es geht (das "
+        "Nachrichtenzentrum hat kein Feld für den Cache). Du kannst ihn für eine Vorlage übersetzen (z. B. "
+        "„Bezüglich {gccode}: {cachename} – “) oder leeren, um keinen zu senden.\n\n"
+        "Einer Vorlage kann ein KI-System-Prompt zugewiesen werden (z. B. eine Sprache), der beim Drücken der "
+        "KI-Schaltfläche verwendet wird. Nachrichten sind auf 4000 Zeichen begrenzt.",
+    ),
+    "coords_data": (
+        "Daten hochladen",
+        "Koordinaten – setzt die „korrigierten Koordinaten“ jedes Caches auf Geocaching.com aus der GPX-/LOC-Datei "
+        "(z. B. bei gelösten Mystery-Caches).\n\n"
+        "Persönliche Notizen – lädt die in der GPX-Datei gespeicherte Notiz in die persönliche Notiz des Caches auf "
+        "der Website hoch.",
+    ),
+    "coords_mode": (
+        "Upload-Modus",
+        "Komplett überschreiben – lädt immer hoch und ersetzt alles, was aktuell im Web gesetzt ist.\n\n"
+        "Nur unveränderte – prüft zuerst jeden Cache auf Geocaching.com und überspringt die, die bereits korrigierte "
+        "Koordinaten haben, sodass deine vorhandenen Lösungen nie überschrieben werden. Langsamer (eine zusätzliche "
+        "Anfrage pro Cache).",
+    ),
+    "my_finds": (
+        "Meine Funde",
+        "Lädt die Caches, die du in einem Zeitraum als gefunden geloggt hast (standardmäßig ein einzelner Tag, oder "
+        "Start- und Enddatum, beide einschließlich), in das GC-Code-Feld. Praktisch, um einen ganzen Tag an Logs zu "
+        "bearbeiten oder zu löschen, oder um sie in einem anderen Modus weiterzuverwenden.\n\n"
+        "Codes samt Datum auslesen gruppiert die Liste nach Tagen; Logs werden dann mit dem Datum ihres Abschnitts "
+        "erstellt (oder bearbeitet) und das Feld Log-Datum ist ausgegraut.\n\n"
+        "Über Cache-Typen herausgefilterte Caches werden übersprungen.",
+    ),
+    "copy_user": (
+        "Benutzer kopieren",
+        "Liest, welche Caches ein anderer Benutzer in einem Zeitraum (Start- und Enddatum) geloggt hat, und lädt sie "
+        "in das GC-Code-Feld, damit du dieselben Caches mit dem ausgewählten Konto loggen kannst.\n\n"
+        "Ohne Passwort-Modus wird die öffentliche Suche verwendet. Mit Passwort-Modus meldet sich die App als dieser "
+        "Benutzer an und liest dessen Log-Tabelle, was auch nicht öffentliche Konten und Premium-Caches abdeckt. "
+        "Nur mit Einverständnis des Kontoinhabers verwenden.\n\n"
+        "Codes samt Datum auslesen gruppiert die Liste nach Tagen; jeder Cache wird dann mit dem Datum seines "
+        "Abschnitts geloggt und das Feld Log-Datum ist ausgegraut.\n\n"
+        "Über Cache-Typen herausgefilterte Caches werden übersprungen.",
+    ),
+    "ignore": (
+        "Ignorierliste",
+        "Caches auf deiner Ignorierliste werden in deinen Suchen und auf Karten ausgeblendet (eine Premium-Funktion "
+        "von Geocaching.com).\n\n"
+        "Füge Codes durch Einfügen oder durch Import einer GPX-Datei / Lesezeichenliste hinzu und drücke dann Start. "
+        "Bereits ignorierte Caches werden ohne Anfrage übersprungen. „Ignorierte Caches abrufen“ lädt deine aktuelle "
+        "Ignorierliste, damit du sie wieder freigeben kannst.\n\n"
+        "Eine Liste mit dem Namen „ignore“ wird im Dropdown deiner Listen als erste angezeigt.",
+    ),
+    "accounts": (
+        "Geocaching-Konten",
+        "Konten, zwischen denen du in der Kopfzeile wechseln kannst. Das Passwort wird nur für die automatische "
+        "Anmeldung benötigt; eine gespeicherte Sitzung (Cookies) wird wiederverwendet, damit du dich nicht erneut "
+        "anmelden musst.\n\n"
+        "Das Standardkonto wird beim Start verwendet. Ziehe ☰, um die Reihenfolge zu ändern.",
+    ),
+    "log_templates": (
+        "Log-Vorlagen",
+        "Fertige Log-Texte für die Vorlagen-Auswahl bei „Massen-Loggen“. Wähle eine aus, sie wird in das Feld "
+        "Log-Text kopiert und kann dort noch bearbeitet werden.",
+    ),
+    "type_filter": (
+        "Cache-Typ-Filter",
+        "Klicke auf ein Symbol, um diesen Cache-Typ ein- oder auszuschalten.\n\n"
+        "Leuchtendes Symbol – Caches dieses Typs werden verarbeitet.\n"
+        "Dunkles Symbol – Caches dieses Typs werden ÜBERSPRUNGEN.\n\n"
+        "Symbole (von links nach rechts): Traditional, Multi-Cache, Mystery, Letterbox, Wherigo, EarthCache, nicht physische "
+        "Caches (Virtual, Locationless, Webcam), Events (Event, CITO, Mega, Giga, ...).\n\n"
+        "„Alle auswählen“ lässt alle Symbole leuchten, „Alle abwählen“ dunkelt alle ab. Der Filter gilt für das "
+        "Erstellen, Bearbeiten und Löschen von Logs, den Koordinaten-Upload und „Benutzer kopieren“.\n\n"
+        "Der Typ stammt aus der GPX-Datei, falls sie einen enthält, sonst wird er auf Geocaching.com nachgeschlagen "
+        "(eine zusätzliche Anfrage pro Cache). Ein Cache, dessen Typ nicht bestimmt werden kann, wird nie übersprungen.",
+    ),
+    "safety": (
+        "Sicherheit & Abstände gegen Erkennung",
+        "Geocaching.com mag keine Automatisierung, daher werden die Anfragen zeitlich gestreckt.\n\n"
+        "Min. / Max. Verzögerung – eine zufällige Pause zwischen zwei Caches (in Sekunden).\n"
+        "Pause – eine längere Pause nach jeweils N Caches.\n\n"
+        "Niedrigere Werte sind schneller, erhöhen aber das Risiko von Anfragelimits (HTTP 429), Bot-Prüfungen oder "
+        "Kontoeinschränkungen. Wenn du unsicher bist, behalte die Standardwerte.",
+    ),
+    "geodeep": (
+        "Geodeep-Notizen",
+        "Aus Geodeep exportierte GPX-Dateien enthalten in den Cache-Notizen zusätzliche strukturierte Felder. Setze "
+        "den Haken bei den Feldern, die in die ins Web hochgeladene persönliche Notiz kopiert werden sollen.\n\n"
+        "Nichts angehakt = die Notiz wird genau so hochgeladen, wie sie in der Datei steht.",
+    ),
+    "updates": (
+        "Anwendungs-Updates",
+        "Prüft auf GitHub, ob es eine neuere Version von GC Autologger gibt. Ohne deinen Klick wird nichts "
+        "installiert.\n\n"
+        "Windows-.exe – die neue Exe wird heruntergeladen, geprüft (Größe und, falls die Version eine "
+        "veröffentlicht, ihre SHA-256-Prüfsumme) und beim Drücken von Neu starten ausgetauscht. Die vorherige Exe "
+        "bleibt als Sicherung erhalten, falls der Austausch fehlschlägt.\n\n"
+        "Quellcode / Git-Checkout – ein Git-Checkout wird auf das Release-Tag vorgespult; in einen einfachen "
+        "Quellordner werden die Release-Dateien kopiert (config.json, Cookies und runs/ werden nie angefasst).",
+    ),
+    "ai": (
+        "KI-Assistent",
+        "Optional. Entwirft Antworten auf EarthCache- / Virtual-Fragen aus dem Listing-Text und deiner persönlichen "
+        "Notiz. Du prüfst und bearbeitest das Ergebnis immer, bevor etwas gesendet wird.\n\n"
+        "Anbieter, Modell und API-Schlüssel sind deine; der Listing-Text und deine Notiz werden an den gewählten "
+        "Anbieter gesendet. Die Standardquelle bestimmt, ob das Antwortfeld mit deiner Notiz oder mit der KI beginnt.\n\n"
+        "Assistenten – du kannst mehrere speichern (zum Beispiel Gemini, Groq, einen Uni-Server). Als Standard "
+        "festlegen wählt den Assistenten für KI-Antworten (im Antwortfenster kannst du für den aktuellen Durchlauf "
+        "einen anderen wählen); ziehe den Griff, um die Reihenfolge zu ändern. Die Augen-Schaltfläche zeigt oder "
+        "verbirgt den Schlüssel. Ohne API-Schlüssel wird nichts gesendet und die Cache-Notiz verwendet.\n\n"
+        "Einen OpenAI-kompatiblen Dienst einrichten (Anbieter: OpenAI / MetaCentrum / Eigener):\n"
+        "• Groq (kostenloser Schlüssel auf console.groq.com) – Basis-URL https://api.groq.com/openai/v1, Modell z. B. llama-3.3-70b-versatile\n"
+        "• OpenRouter (kostenlose Modelle enden auf :free) – https://openrouter.ai/api/v1\n"
+        "• xAI Grok (bezahltes Guthaben) – https://api.x.ai/v1, Modellname aus der xAI-Konsole\n"
+        "• MetaCentrum / e-INFRA CZ – die Adresse, die du bekommen hast (z. B. https://llm.metacentrum.cz/v1)\n"
+        "Schlüssel einfügen, Verbindung testen drücken, dann Speichern (die Einstellungsseite selbst speichert "
+        "automatisch). Modellnamen ändern sich, kopiere daher den aktuellen aus der Modellliste des Anbieters.",
+    ),
+})

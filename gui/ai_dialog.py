@@ -9,21 +9,22 @@ from typing import Callable, Dict, List, Optional
 import customtkinter as ctk
 
 import gui.theme as theme
+from core.i18n import tr
 from core.ai_service import AiService
 from core.config import AiConfig, AiProfile
 
 PROVIDERS = ["OpenAI / MetaCentrum / Custom", "Google Gemini"]
-_GREY, _GREY_HOVER = "#2f2f33", "#3a3a40"
+_GREY, _GREY_HOVER = theme.NEUTRAL_BTN, theme.NEUTRAL_BTN_HOVER
 
 
 def _format_budget(val: float, o_series: bool = False) -> str:
     """Plain description of the slider value (no timing promises: the speed depends on the model and the question)."""
     tokens = int(round(val / 128.0) * 128)
     if o_series:                                       # how the value is passed to OpenAI o1/o3/o4 models
-        return "reasoning effort: " + ("low" if tokens <= 0 else "high" if tokens > 2048 else "medium")
+        return tr("reasoning effort: {level}", level=tr("low") if tokens <= 0 else tr("high") if tokens > 2048 else tr("medium"))
     if tokens <= 0:
-        return "0 - thinking off"
-    return f"{tokens:,} tokens".replace(",", " ")
+        return tr("0 - thinking off")
+    return tr("{tokens} tokens", tokens=f"{tokens:,}".replace(",", " "))
 
 
 class AiAssistantDialog:
@@ -38,7 +39,7 @@ class AiAssistantDialog:
         prof = existing or AiProfile(name=app.config.unique_ai_profile_name())
 
         win = self.win = ctk.CTkToplevel(app.root)
-        win.title("Edit AI assistant" if existing else "Add AI assistant")
+        win.title(tr("Edit AI assistant") if existing else tr("Add AI assistant"))
         win.resizable(False, False)
         win.transient(app.root)
         win.configure(fg_color=theme.CARD_BG)
@@ -55,37 +56,37 @@ class AiAssistantDialog:
         def label(row, text):
             ctk.CTkLabel(grid, text=text, font=bold).grid(row=row, column=0, padx=6, pady=6, sticky="w")
 
-        label(0, "Name:")
-        self.name = ctk.CTkEntry(grid, width=300, placeholder_text="e.g. Groq")
+        label(0, tr("Name:"))
+        self.name = ctk.CTkEntry(grid, width=300, placeholder_text=tr("e.g. Groq"))
         self.name.insert(0, prof.name)
         self.name.grid(row=0, column=1, padx=6, pady=6, sticky="w")
 
-        label(1, "Provider:")
+        label(1, tr("Provider:"))
         self.provider = ctk.CTkComboBox(grid, values=PROVIDERS, width=300, command=self._on_provider)
         self.provider.set(PROVIDERS[1] if prof.provider == "gemini" else PROVIDERS[0])
         self.provider.grid(row=1, column=1, padx=6, pady=6, sticky="w")
 
-        label(2, "Base URL (optional):")
-        self.base_url = ctk.CTkEntry(grid, width=400, placeholder_text="e.g. https://api.groq.com/openai/v1 (empty = OpenAI)")
+        label(2, tr("Base URL (optional):"))
+        self.base_url = ctk.CTkEntry(grid, width=400, placeholder_text=tr("e.g. https://api.groq.com/openai/v1 (empty = OpenAI)"))
         self.base_url.insert(0, prof.base_url)
         self.base_url.grid(row=2, column=1, padx=6, pady=6, sticky="w")
 
-        label(3, "Model name:")
+        label(3, tr("Model name:"))
         model_box = ctk.CTkFrame(grid, fg_color="transparent")
         model_box.grid(row=3, column=1, padx=6, pady=6, sticky="w")
-        self.model = ctk.CTkEntry(model_box, width=300, placeholder_text="e.g. gpt-4o-mini or llama-3.3-70b-versatile")
+        self.model = ctk.CTkEntry(model_box, width=300, placeholder_text=tr("e.g. gpt-4o-mini or llama-3.3-70b-versatile"))
         self.model.insert(0, prof.model or ("gemini-2.5-flash" if prof.provider == "gemini" else "gpt-4o-mini"))
         self.model.bind("<KeyRelease>", lambda _e: self._update_budget_limits())
         self.model.bind("<FocusOut>", lambda _e: self._update_budget_limits())
         self.model.pack(side="left")
-        self.btn_models = ctk.CTkButton(model_box, text="Load list", width=90, height=28, fg_color=_GREY,
+        self.btn_models = ctk.CTkButton(model_box, text=tr("Load list"), width=90, height=28, fg_color=_GREY,
                                         hover_color=_GREY_HOVER, command=self._load_models)
         self.btn_models.pack(side="left", padx=6)
 
-        label(4, "API key:")
+        label(4, tr("API key:"))
         key_box = ctk.CTkFrame(grid, fg_color="transparent")
         key_box.grid(row=4, column=1, padx=6, pady=6, sticky="w")
-        self.key = ctk.CTkEntry(key_box, width=330, show="*", placeholder_text="Paste the API key / token here")
+        self.key = ctk.CTkEntry(key_box, width=330, show="*", placeholder_text=tr("Paste the API key / token here"))
         self.key.insert(0, prof.api_key)
         self.key.pack(side="left")
         self.btn_eye = ctk.CTkButton(key_box, text="", width=36, height=28, fg_color=_GREY, hover_color=_GREY_HOVER,
@@ -93,7 +94,7 @@ class AiAssistantDialog:
         self.btn_eye.pack(side="left", padx=6)
         app._set_button_svg(self.btn_eye, "eye")
 
-        label(5, "Thinking budget:")
+        label(5, tr("Thinking budget:"))
         tb = ctk.CTkFrame(grid, fg_color="transparent")
         tb.grid(row=5, column=1, padx=6, pady=6, sticky="w")
         self.budget = ctk.CTkSlider(tb, from_=0, to=8192, number_of_steps=64, width=220, command=self._on_budget)
@@ -107,17 +108,17 @@ class AiAssistantDialog:
         self._update_budget_limits()
 
         ctk.CTkLabel(
-            win, text="The key is stored in config.json on this computer and sent only to the service above.",
+            win, text=tr("The key is stored in config.json on this computer and sent only to the service above."),
             font=ctk.CTkFont(size=11), text_color=theme.TEXT_MUTED, wraplength=560, justify="left"
         ).pack(anchor="w", padx=20, pady=(6, 0))
 
         buttons = ctk.CTkFrame(win, fg_color="transparent")
         buttons.pack(side="bottom", fill="x", padx=20, pady=16)
-        ctk.CTkButton(buttons, text="Save", width=100, fg_color=theme.ACCENT_GREEN,
+        ctk.CTkButton(buttons, text=tr("Save"), width=100, fg_color=theme.ACCENT_GREEN,
                       hover_color=theme.ACCENT_GREEN_HOVER, command=self._save).pack(side="left")
-        ctk.CTkButton(buttons, text="Cancel", width=90, fg_color=_GREY, hover_color=_GREY_HOVER,
+        ctk.CTkButton(buttons, text=tr("Cancel"), width=90, fg_color=_GREY, hover_color=_GREY_HOVER,
                       command=win.destroy).pack(side="left", padx=8)
-        self.btn_test = ctk.CTkButton(buttons, text="Test connection", width=140, fg_color=_GREY,
+        self.btn_test = ctk.CTkButton(buttons, text=tr("Test connection"), width=140, fg_color=_GREY,
                                       hover_color=_GREY_HOVER, command=self._test)
         self.btn_test.pack(side="right")
         self.lbl_status = ctk.CTkLabel(win, text="", font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED,
@@ -169,8 +170,8 @@ class AiAssistantDialog:
             top = 0
         if top == 0:
             self.budget.configure(state="disabled")
-            self.lbl_budget.configure(text="Not used by this model" if not self._is_gemini else "Not supported by this model")
-            self.lbl_budget_hint.configure(text="Only Gemini and OpenAI o-series models use this setting.")
+            self.lbl_budget.configure(text=tr("Not used by this model") if not self._is_gemini else tr("Not supported by this model"))
+            self.lbl_budget_hint.configure(text=tr("Only Gemini and OpenAI o-series models use this setting."))
             return
         self.budget.configure(state="normal", from_=low, to=top, number_of_steps=max(1, (top - low) // 128))
         cur = self.budget.get()
@@ -178,10 +179,11 @@ class AiAssistantDialog:
         self._on_budget(self.budget.get())
         if self._is_gemini:
             self.lbl_budget_hint.configure(
-                text="How many tokens the model may spend thinking before it answers. More is slower and costs more "
-                     "of the free quota; short answers from a listing need little." + (" This model always thinks." if low else ""))
+                text=tr("How many tokens the model may spend thinking before it answers. More is slower and costs more "
+                         "of the free quota; short answers from a listing need little.")
+                     + (" " + tr("This model always thinks.") if low else ""))
         else:
-            self.lbl_budget_hint.configure(text="Passed on as the reasoning effort (low / medium / high).")
+            self.lbl_budget_hint.configure(text=tr("Passed on as the reasoning effort (low / medium / high)."))
 
     def _values(self) -> Dict[str, object]:
         return {
@@ -204,10 +206,10 @@ class AiAssistantDialog:
         """Ask the service for the models the key can use and let the user pick one (no typing of names)."""
         cfg = self._config_from_form()
         if not cfg.api_key:
-            messagebox.showwarning("AI models", "Paste the API key first, the list is read with it.", parent=self.win)
+            messagebox.showwarning(tr("AI models"), tr("Paste the API key first, the list is read with it."), parent=self.win)
             return
-        self.btn_models.configure(state="disabled", text="Loading...")
-        self.lbl_status.configure(text="Asking the service for its models...", text_color=theme.TEXT_MUTED)
+        self.btn_models.configure(state="disabled", text=tr("Loading..."))
+        self.lbl_status.configure(text=tr("Asking the service for its models..."), text_color=theme.TEXT_MUTED)
 
         def worker():
             ok, res = AiService.list_models(cfg)
@@ -215,12 +217,12 @@ class AiAssistantDialog:
             def done():
                 if not self.win.winfo_exists():
                     return
-                self.btn_models.configure(state="normal", text="Load list")
+                self.btn_models.configure(state="normal", text=tr("Load list"))
                 if ok:
-                    self.lbl_status.configure(text=f"{len(res)} models available.", text_color=theme.TEXT_MUTED)
+                    self.lbl_status.configure(text=tr("{count} models available.", count=len(res)), text_color=theme.TEXT_MUTED)
                     self._pick_model(res)
                 else:
-                    self.lbl_status.configure(text=f"Failed: {res}"[:300], text_color=theme.ACCENT_RED)
+                    self.lbl_status.configure(text=tr("Failed: {error}", error=str(res)[:300]), text_color=theme.ACCENT_RED)
             self.app.root.after(0, done)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -228,17 +230,18 @@ class AiAssistantDialog:
     def _pick_model(self, ids: List[str]) -> None:
         """Small searchable list of model names; a click fills the Model field."""
         dlg = ctk.CTkToplevel(self.win)
-        dlg.title("Choose a model")
+        dlg.title(tr("Choose a model"))
         dlg.geometry("460x520")
         dlg.transient(self.win)
         dlg.grab_set()
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        search = ctk.CTkEntry(dlg, placeholder_text="Search…")
+        search = ctk.CTkEntry(dlg, placeholder_text=tr("Search…"))
         search.pack(fill="x", padx=14, pady=(14, 8))
         holder = ctk.CTkFrame(dlg, fg_color="transparent")
         holder.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         # a plain Listbox scrolls natively (mouse wheel, trackpad, arrow keys), a stack of buttons did not
-        lst = tk.Listbox(holder, bg="#1b1b1f", fg="#e4e4e7", selectbackground=theme.ACCENT_BLUE,
+        lst = tk.Listbox(holder, bg=theme.resolve(("#ffffff", "#1b1b1f")), fg=theme.resolve(("#18181b", "#e4e4e7")),
+                         selectbackground=theme.resolve(theme.ACCENT_BLUE),
                          selectforeground="#ffffff", activestyle="none", borderwidth=0, highlightthickness=0,
                          font=("Menlo", 13), exportselection=False)
         bar = ctk.CTkScrollbar(holder, command=lst.yview)
@@ -289,10 +292,10 @@ class AiAssistantDialog:
     def _save(self) -> None:
         v = self._values()
         if not v["name"]:
-            messagebox.showwarning("AI assistant", "Give the assistant a name.", parent=self.win)
+            messagebox.showwarning(tr("AI assistant"), tr("Give the assistant a name."), parent=self.win)
             return
         if str(v["name"]).lower() in self._taken:
-            messagebox.showwarning("AI assistant", f"There is already an assistant called '{v['name']}'.", parent=self.win)
+            messagebox.showwarning(tr("AI assistant"), tr("There is already an assistant called '{item}'.", item=v['name']), parent=self.win)
             return
         self._on_save(v)
         self.win.destroy()
@@ -300,10 +303,10 @@ class AiAssistantDialog:
     def _test(self) -> None:
         cfg = self._config_from_form()
         if not cfg.api_key:
-            messagebox.showwarning("AI test", "Enter an API key first.", parent=self.win)
+            messagebox.showwarning(tr("AI test"), tr("Enter an API key first."), parent=self.win)
             return
-        self.btn_test.configure(state="disabled", text="Testing...")
-        self.lbl_status.configure(text="Contacting the AI service...", text_color=theme.TEXT_MUTED)
+        self.btn_test.configure(state="disabled", text=tr("Testing..."))
+        self.lbl_status.configure(text=tr("Contacting the AI service..."), text_color=theme.TEXT_MUTED)
 
         def worker():
             ok, msg = AiService.test_connection(cfg)
@@ -311,8 +314,8 @@ class AiAssistantDialog:
             def done():
                 if not self.win.winfo_exists():
                     return
-                self.btn_test.configure(state="normal", text="Test connection")
-                self.lbl_status.configure(text=("Works: " if ok else "Failed: ") + msg[:300],
+                self.btn_test.configure(state="normal", text=tr("Test connection"))
+                self.lbl_status.configure(text=tr("Works: {msg}", msg=msg[:300]) if ok else tr("Failed: {error}", error=msg[:300]),
                                           text_color=theme.ACCENT_GREEN if ok else theme.ACCENT_RED)
             self.app.root.after(0, done)
 
