@@ -115,8 +115,20 @@ def last_error() -> str:
     return _last_error
 
 
+def is_destroyed_widget_noise(exc_type, exc, tb) -> bool:
+    """CustomTkinter redraws a widget from a <Configure> event that was queued before the widget was destroyed
+    (e.g. while tabs are rebuilt): Tk then answers "invalid command name .!ctk...". Harmless, so not an app error."""
+    if exc_type is None or exc_type.__name__ != "TclError" or "invalid command name" not in str(exc):
+        return False
+    frames = traceback.extract_tb(tb)
+    return any("customtkinter" in (f.filename or "").replace("\\", "/") for f in frames)
+
+
 def log_exception(where: str, exc_type, exc, tb) -> None:
     text = "".join(traceback.format_exception(exc_type, exc, tb))
+    if is_destroyed_widget_noise(exc_type, exc, tb):
+        write(f"Ignored redraw of a destroyed widget in {where}: {exc}", "info")
+        return
     write(f"Uncaught exception in {where}:\n{text}", "error")
 
 
@@ -150,6 +162,8 @@ def install_excepthooks(tk_root=None) -> None:
 
         def tk_hook(exc_type, exc, tb):
             log_exception("Tk callback", exc_type, exc, tb)
+            if is_destroyed_widget_noise(exc_type, exc, tb):
+                return                      # nothing to show the user (no stderr traceback either)
             try:
                 original(exc_type, exc, tb)
             except Exception:

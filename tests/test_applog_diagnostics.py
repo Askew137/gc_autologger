@@ -71,3 +71,25 @@ def test_home_override(tmp_path, monkeypatch):
     other = tmp_path / "other"
     monkeypatch.setenv("GC_AUTOLOGGER_HOME", str(other))      # created on demand, wins over the cached value
     assert cc.get_base_dir() == str(other) and other.is_dir()
+
+
+def test_destroyed_ctk_widget_redraw_is_not_an_app_error(home):
+    """Seen on CI: customtkinter redraws a widget that was just destroyed -> TclError 'invalid command name'."""
+    import tkinter
+    from core import applog
+    applog.setup()
+    fake_tb = None
+    try:
+        exec(compile("raise _tk.TclError('invalid command name \".!ctkcanvas\"')", "/x/customtkinter/draw.py", "exec"),
+             {"_tk": tkinter})
+    except tkinter.TclError as e:
+        import sys
+        fake_tb = sys.exc_info()
+    applog.log_exception("Tk callback", *fake_tb)
+    assert applog.error_count() == 0
+    try:
+        raise tkinter.TclError("invalid command name \".!x\"")      # same message but raised from app code
+    except tkinter.TclError:
+        import sys
+        applog.log_exception("Tk callback", *sys.exc_info())
+    assert applog.error_count() == 1
