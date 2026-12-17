@@ -249,8 +249,7 @@ class CacheLogger:
         selected_template_name: str = "",
         default_answer_source: str = "note",
         on_ask_answer: Optional[Callable[[Dict[str, Any]], Tuple[str, str, str]]] = None,
-        checkpoint_manager: Optional[Any] = None,
-        resume: bool = False,
+        checkpoint: Optional[Any] = None,
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
         on_log: Optional[Callable[[str, str], None]] = None
     ) -> Dict[str, Any]:
@@ -264,8 +263,7 @@ class CacheLogger:
         :param answer_mode: "off", "log" (answers to EarthCache / Virtual owners are sent first, then the log is made)
                             or "only" (answers are sent, nothing is logged). Needs on_ask_answer.
         :param skip_already_found: If True and log_type is 'Found it', checks Groundspeak for duplicates
-        :param checkpoint_manager: Optional RunCheckpointManager instance for crash recovery
-        :param resume: If True, resumes previous incomplete run by skipping completed codes
+        :param checkpoint: Optional RunHandle (core.checkpoint): caches finished in an earlier part of the run are skipped
         """
         self.safety.reset()
         clean_codes = [c.strip().upper() for c in gc_codes if c.strip()]
@@ -286,16 +284,10 @@ class CacheLogger:
 
         log = _make_logger(on_log)
 
-        # Checkpoint initialization
-        completed_codes: Set[str] = set()
-        if checkpoint_manager:
-            if resume:
-                state = checkpoint_manager.load_active_logging_run()
-                if state:
-                    completed_codes = set(state.completed_gccodes)
-                    log(f"Resuming run from checkpoint: {len(completed_codes)}/{total} already finished.", "info")
-            else:
-                checkpoint_manager.start_logging_run(log_type_key, date_str, log_text, clean_codes, code_dates=code_dates)
+        # Resume: caches already finished in an earlier part of this run
+        completed_codes: Set[str] = set(checkpoint.done()) if checkpoint else set()
+        if completed_codes:
+            log(f"Resuming run from checkpoint: {len(completed_codes)}/{total} already finished.", "info")
 
         # Format date as ISO string (e.g. "2026-10-06T12:00:00.000Z")
         code_dates = {k.strip().upper(): v for k, v in (code_dates or {}).items()}
@@ -329,10 +321,10 @@ class CacheLogger:
                 is_found, found_date = self.client.is_cache_found(clean_code)
                 if is_found:
                     already_found_items.append((clean_code, found_date))
-                    if checkpoint_manager:
+                    if checkpoint:
                         date_info = f" on {found_date}" if found_date else ""
-                        checkpoint_manager.record_log_item(clean_code, success=True, reason=f"Already found{date_info}")
-                        checkpoint_manager.append_logging_log(f"{clean_code} - Already found{date_info}")
+                        checkpoint.record(clean_code, True, f"Already found{date_info}")
+                        checkpoint.log(f"{clean_code} - Already found{date_info}")
                 else:
                     to_process_codes.append(clean_code)
         else:
@@ -346,8 +338,6 @@ class CacheLogger:
             if on_progress:
                 on_progress(total, total, 100.0, 0.0, "")
             total_elapsed = time.time() - start_time
-            if checkpoint_manager:
-                checkpoint_manager.finish_logging_run("completed")
             log(f"Logging complete! Logged: 0 | Skipped: {total} (already found) | Failed: 0 in {total_elapsed:.1f}s", "info")
             return {
                 "total": total,
@@ -389,9 +379,9 @@ class CacheLogger:
             if filters is not None and filters.has_any_enabled and self.client.is_cache_filtered(clean_code, filters):
                 skipped_filter_count += 1
                 log(f"{prefix} ⏭️ Skipped: Cache type filtered out", "info")
-                if checkpoint_manager:
-                    checkpoint_manager.record_log_item(clean_code, success=True, reason="Filtered out")
-                    checkpoint_manager.append_logging_log(f"{clean_code} - Skipped: Cache type filtered out")
+                if checkpoint:
+                    checkpoint.record(clean_code, True, "Filtered out")
+                    checkpoint.log(f"{clean_code} - Skipped: Cache type filtered out")
                 percent = (idx / total) * 100
                 if on_progress:
                     on_progress(idx, total, percent, None, clean_code)
@@ -411,8 +401,8 @@ class CacheLogger:
                 if action == "NA" and answers_only:
                     skipped_filter_count += 1
                     log(f"{prefix} ⏭️ Skipped: not an EarthCache / Virtual Cache (nothing to answer)", "info")
-                    if checkpoint_manager:
-                        checkpoint_manager.record_log_item(clean_code, success=True, reason="No answer needed")
+                    if checkpoint:
+                        checkpoint.record(clean_code, True, "No answer needed")
                     percent = (idx / total) * 100
                     if on_progress:
                         on_progress(idx, total, percent, None, clean_code)
@@ -430,22 +420,22 @@ class CacheLogger:
             if success and answered_only:
                 answers_sent += 1 if action == "SENT" else 0
                 log(f"{prefix} ✅ Answers handled (log not created, as requested)", "success")
-                if checkpoint_manager:
-                    checkpoint_manager.record_log_item(clean_code, success=True)
-                    checkpoint_manager.append_logging_log(f"{clean_code} - Answers sent")
+                if checkpoint:
+                    checkpoint.record(clean_code, True)
+                    checkpoint.log(f"{clean_code} - Answers sent")
             elif success:
                 logged_count += 1
                 log(f"{prefix} ✅ Logged as {display_type}", "success")
-                if checkpoint_manager:
-                    checkpoint_manager.record_log_item(clean_code, success=True)
-                    checkpoint_manager.append_logging_log(f"{clean_code} - Logged as {display_type}")
+                if checkpoint:
+                    checkpoint.record(clean_code, True)
+                    checkpoint.log(f"{clean_code} - Logged as {display_type}")
             else:
                 failed_count += 1
                 failed_items.append({"gccode": clean_code, "reason": message})
                 log(f"{prefix} ❌ Failed: {message}", "error")
-                if checkpoint_manager:
-                    checkpoint_manager.record_log_item(clean_code, success=False, reason=message)
-                    checkpoint_manager.append_logging_log(f"{clean_code} - Failed: {message}")
+                if checkpoint:
+                    checkpoint.record(clean_code, False, message)
+                    checkpoint.log(f"{clean_code} - Failed: {message}")
 
             eta = self._record_item_eta(processed_times, item_start, len(to_process_codes) - idx_rel)
 
@@ -459,11 +449,6 @@ class CacheLogger:
                     break
 
         total_elapsed = time.time() - start_time
-        if checkpoint_manager:
-            if self.safety.is_cancelled:
-                checkpoint_manager.finish_logging_run("cancelled")
-            else:
-                checkpoint_manager.finish_logging_run("completed")
 
         total_skipped = already_found_count + skipped_filter_count
         success_count = logged_count + total_skipped + answers_sent
@@ -760,9 +745,11 @@ class CacheLogger:
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
         on_log: Optional[Callable[[str, str], None]] = None,
         source_list_code: Optional[str] = None,
-        remove_from_source_list: bool = False
+        remove_from_source_list: bool = False,
+        checkpoint: Optional[Any] = None
     ) -> Dict[str, Any]:
-        """Add multiple caches to the Ignore list."""
+        """Add multiple caches to the Ignore list. `checkpoint` (RunHandle): caches finished in an earlier part of the
+        run are skipped, and what was confirmed on the server is recorded."""
         self.safety.reset()
         total = len(gc_codes)
         success_count = 0
@@ -782,6 +769,8 @@ class CacheLogger:
         self._log_ignore_snapshot(ignored_set, "already on", log)
         changed: List[str] = []
 
+        done_before: Set[str] = set(checkpoint.done()) if checkpoint else set()
+        skipped_count = 0
         start_time = time.time()
         for idx, gc_code in enumerate(gc_codes, 1):
             if self.safety.is_cancelled:
@@ -791,10 +780,19 @@ class CacheLogger:
             prefix = f"[{idx}/{total}] {gc_code}"
             clean_code = gc_code.strip().upper()
 
+            if clean_code in done_before:
+                skipped_count += 1
+                log(f"{prefix} ⏩ Done in the earlier part of this run", "info")
+                if on_progress:
+                    on_progress(idx, total, (idx / total) * 100, None, gc_code)
+                continue
+
             # Fast check: already on ignore list (0 network calls)
             if clean_code in ignored_set:
                 success_count += 1
                 log(f"{prefix} Already on Ignore list", "info")
+                if checkpoint:
+                    checkpoint.record(clean_code, True)
                 if remove_from_source_list and source_list_code:
                     del_ok, del_msg = self.client.remove_cache_from_list(source_list_code, clean_code)
                     if del_ok:
@@ -823,6 +821,8 @@ class CacheLogger:
                 failed_count += 1
                 failed_items.append({"gccode": gc_code, "reason": message})
                 log(f"{prefix} {message}", "warning")
+                if checkpoint:
+                    checkpoint.record(clean_code, False, message)
 
             percent = (idx / total) * 100
             if on_progress:
@@ -834,12 +834,18 @@ class CacheLogger:
 
         success_count, failed_count = self._verify_ignore_changes(
             changed, True, success_count, failed_count, failed_items, log)
+        if checkpoint and not self.safety.is_cancelled:
+            wrong = {i.get("gccode", "").strip().upper() for i in failed_items}
+            for code in changed:
+                if code not in wrong:
+                    checkpoint.record(code, True)
 
         total_elapsed = time.time() - start_time
         return {
             "total": total,
             "success": success_count,
             "failed": failed_count,
+            "skipped": skipped_count,
             "failed_items": failed_items,
             "cancelled": self.safety.is_cancelled,
             "elapsed_seconds": total_elapsed
@@ -885,9 +891,10 @@ class CacheLogger:
         self,
         gc_codes: List[str],
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
-        on_log: Optional[Callable[[str, str], None]] = None
+        on_log: Optional[Callable[[str, str], None]] = None,
+        checkpoint: Optional[Any] = None
     ) -> Dict[str, Any]:
-        """Remove multiple caches from the Ignore list (un-ignore)."""
+        """Remove multiple caches from the Ignore list (un-ignore). See run_ignore for `checkpoint`."""
         self.safety.reset()
         total = len(gc_codes)
         success_count = 0
@@ -908,6 +915,8 @@ class CacheLogger:
         list_is_complete = getattr(self.client, "ignored_list_complete", True)
         changed: List[str] = []
 
+        done_before: Set[str] = set(checkpoint.done()) if checkpoint else set()
+        skipped_count = 0
         start_time = time.time()
         for idx, gc_code in enumerate(gc_codes, 1):
             if self.safety.is_cancelled:
@@ -917,11 +926,20 @@ class CacheLogger:
             prefix = f"[{idx}/{total}] {gc_code}"
             clean_code = gc_code.strip().upper()
 
+            if clean_code in done_before:
+                skipped_count += 1
+                log(f"{prefix} ⏩ Done in the earlier part of this run", "info")
+                if on_progress:
+                    on_progress(idx, total, (idx / total) * 100, None, gc_code)
+                continue
+
             # Fast check: not in the (complete!) ignored_set -> already un-ignored (0 network calls). With a partial
             # snapshot the cache page decides (client.unignore_cache looks at the real state).
             if list_is_complete and clean_code not in ignored_set:
                 success_count += 1
                 log(f"{prefix} ⏩ Not on Ignore list (already un-ignored)", "info")
+                if checkpoint:
+                    checkpoint.record(clean_code, True)
                 percent = (idx / total) * 100
                 if on_progress:
                     on_progress(idx, total, percent, None, gc_code)
@@ -938,6 +956,8 @@ class CacheLogger:
                 failed_count += 1
                 failed_items.append({"gccode": gc_code, "reason": message})
                 log(f"{prefix} ⚠️ {message}", "warning")
+                if checkpoint:
+                    checkpoint.record(clean_code, False, message)
 
             percent = (idx / total) * 100
             if on_progress:
@@ -949,12 +969,18 @@ class CacheLogger:
 
         success_count, failed_count = self._verify_ignore_changes(
             changed, False, success_count, failed_count, failed_items, log)
+        if checkpoint and not self.safety.is_cancelled:
+            wrong = {i.get("gccode", "").strip().upper() for i in failed_items}
+            for code in changed:
+                if code not in wrong:
+                    checkpoint.record(code, True)
 
         total_elapsed = time.time() - start_time
         return {
             "total": total,
             "success": success_count,
             "failed": failed_count,
+            "skipped": skipped_count,
             "failed_items": failed_items,
             "cancelled": self.safety.is_cancelled,
             "elapsed_seconds": total_elapsed
@@ -964,8 +990,6 @@ class CacheLogger:
         self,
         on_progress: Optional[Callable[[int, int, float, Optional[float], str], None]] = None,
         on_log: Optional[Callable[[str, str], None]] = None,
-        checkpoint_manager: Optional[Any] = None,
-        resume: bool = False,
         send_answers: bool = False,
         answer_templates: Optional[List[AnswerTemplate]] = None,
         selected_template_name: str = "",
@@ -998,12 +1022,7 @@ class CacheLogger:
         answering = answer_mode in ("log", "only") and on_ask_answer is not None
         answers_only = answering and answer_mode == "only"
 
-        _log = _make_logger(on_log)
-
-        def log(msg: str, level: str = "info"):
-            if checkpoint_manager:
-                checkpoint_manager.append_log(msg)
-            _log(msg, level)
+        log = _make_logger(on_log)
 
         # What (if anything) is changed on the published log
         text_is_keep = (

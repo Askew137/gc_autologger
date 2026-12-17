@@ -50,7 +50,7 @@ def main(app):
     app._refresh_account_pickers("main"); app.client = type("C", (), {"logged_in_username": "main"})()
     p._vars["second"].set(True); p._on_tick(next(a for a in app.config.accounts if a.username == "second"))
     seen = {}
-    ga.run_on_accounts = lambda primary, name, extras, safety, run_one, log, item_count=0, open_client=None: (
+    ga.run_on_accounts = lambda primary, name, extras, safety, run_one, log, item_count=0, open_client=None, session=None: (
         seen.update(name=name, extras=[a.username for a in extras], n=item_count)
         or {"total": 1, "success": 1, "failed": 0, "skipped": 0, "elapsed_seconds": 0.1})
     ga.messagebox.askyesno = lambda *a, **k: (seen.setdefault("confirm", a[1]), True)[1]

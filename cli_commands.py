@@ -598,7 +598,7 @@ def cmd_coords(args, out: Out) -> int:
     _setup_cancel(sess, out)
     mode = CoordinateUploader.MODE_OVERWRITE_ALL if args.mode == "all" else CoordinateUploader.MODE_UNMODIFIED_ONLY
     confirm(args, out, f"Upload coordinates/notes of {len(items)} cache(s) (mode: {args.mode})")
-    res = CoordinateUploader(sess.client, sess.safety, checkpoint_manager=None, geodeep_config=sess.config.geodeep_notes).run(
+    res = CoordinateUploader(sess.client, sess.safety, geodeep_config=sess.config.geodeep_notes).run(
         items, mode=mode, upload_coords=not args.no_coords, upload_notes=not args.no_notes, on_log=out.log,
         source_file_path=args.file[0], filters=build_filters(args, sess.config, coords=True), geodeep_config=sess.config.geodeep_notes)
     return _summary(out, "coords", res, args.dry_run)

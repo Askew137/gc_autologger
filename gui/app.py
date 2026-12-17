@@ -27,13 +27,14 @@ except ImportError:
     CTK_AVAILABLE = False
 
 from core.config import (
+    FilterConfig,
     AiProfile, DEFAULT_ANSWER_INTRO,
     ConfigManager, AccountConfig, AnswerTemplate, AiConfig,
     SystemPromptConfig, get_default_system_prompts, get_base_dir, get_bundle_dir
 )
 from core.client import GeocachingClient
 from core.safety import SafetyManager
-from core.checkpoint import RunCheckpointManager
+from core.checkpoint import RunCheckpointManager, RunSession, KINDS
 from core.gpx_parser import (
     parse_file, parse_folder, extract_gc_codes_from_string, WaypointItem,
     has_date_headers, parse_dated_codes, format_dated_codes,
@@ -989,9 +990,18 @@ class UltimateApp:
 
         section_header(box, tr("Ignore list management (Add / Remove caches)"), "ignore", padx=14, pady=(12, 6))
 
+        # "Unfinished run" bars (shown above the import row when a run was stopped or interrupted)
+        for kind, what in (("ignore", "ignore"), ("unignore", "un-ignore")):
+            banner = HatchedBanner(box)
+            banner.add_button(tr("▶ Resume"), lambda k=kind: self._on_resume_ignore_clicked(k), width=110)
+            banner.add_button(tr("Discard"), lambda k=kind: self._discard_run(k), width=80,
+                              fg_color=theme.ACCENT_RED, hover_color=theme.ACCENT_RED_HOVER)
+            setattr(self, f"frame_resume_{kind}", banner)
+
         # Import buttons row (matching Bulk Logging design)
         import_row = ctk.CTkFrame(box, fg_color="transparent")
         import_row.pack(fill="x", padx=14, pady=6)
+        self._ignore_import_row = import_row
 
         ctk.CTkButton(import_row, text=tr("Import from GPX"), width=120, command=self._browse_ignore_file).pack(side="left", padx=4)
         ctk.CTkButton(import_row, text=tr("Import from List"), width=120, command=lambda: self._open_gc_list_import_dialog("ignore")).pack(side="left", padx=4)
@@ -1977,8 +1987,9 @@ class UltimateApp:
         self.selected_coords_files = [path]
         self._load_coords_items()
 
-    def _load_coords_items(self):
-        files_to_load = getattr(self, "selected_coords_files", [])
+    def _coords_source_files(self) -> List[str]:
+        """Files (or folders) named by the source box / the browse dialog."""
+        files_to_load = list(getattr(self, "selected_coords_files", []))
         raw = self.coords_path_entry.get().strip()
 
         # If user manually typed/pasted a path into entry
@@ -1987,11 +1998,11 @@ class UltimateApp:
                 files_to_load = [f.strip() for f in raw.split(";") if f.strip() and os.path.exists(f.strip())]
             elif raw and os.path.exists(raw):
                 files_to_load = [raw]
+        return files_to_load
 
-        if not files_to_load:
-            self.lbl_coords_summary.configure(text=tr("No files selected or path not found."), text_color=theme.ACCENT_RED)
-            return
-
+    @staticmethod
+    def _read_waypoints(files_to_load: List[str]):
+        """Waypoints of the given GPX / LOC files and folders (one per cache) and the names of the sources read."""
         all_waypoints_map = {}
         loaded_sources = []
         for f_path in files_to_load:
@@ -2009,8 +2020,15 @@ class UltimateApp:
                 # If cache already present, prefer the one with modified coordinates hint
                 if it.gccode not in all_waypoints_map or it.is_modified_hint:
                     all_waypoints_map[it.gccode] = it
+        return list(all_waypoints_map.values()), loaded_sources
 
-        self.loaded_waypoints = list(all_waypoints_map.values())
+    def _load_coords_items(self):
+        files_to_load = self._coords_source_files()
+        if not files_to_load:
+            self.lbl_coords_summary.configure(text=tr("No files selected or path not found."), text_color=theme.ACCENT_RED)
+            return
+
+        self.loaded_waypoints, loaded_sources = self._read_waypoints(files_to_load)
 
         f_cfg = self.config.coords_filters
         if f_cfg.has_any_enabled:
@@ -2034,153 +2052,200 @@ class UltimateApp:
         )
         self.log(f"Loaded {count} waypoints from {src_label} ({notes_count} with notes){filter_msg}.", "info")
 
+    # --------------------------------------------------------------------------
+    # Unfinished runs (stopped with Stop, or interrupted): one per kind, offered on the tab of that kind
+    # --------------------------------------------------------------------------
+
+    def _resume_anchor(self, kind: str):
+        """Widget the 'unfinished run' bar of a tab is packed above."""
+        return {"coords": lambda: self.coords_opt_frame, "logging": lambda: self.btn_log_start.master,
+                "ignore": lambda: self._ignore_import_row, "unignore": lambda: self._ignore_import_row}[kind]()
+
+    @staticmethod
+    def _run_what(kind: str) -> str:
+        return {"coords": tr("coordinate upload"), "logging": tr("bulk logging"), "ignore": tr("ignore run"),
+                "unignore": tr("un-ignore run")}[kind]
+
+    def _resume_text(self, kind: str, state) -> str:
+        head = tr("Unfinished {what}: {done} of {total} done.", what=self._run_what(kind),
+                  done=state.done_count, total=state.total_count)
+        if len(state.accounts) > 1:
+            head += "  " + tr("Accounts: {names}", names=", ".join(state.accounts))
+        return head
+
     def _check_active_checkpoint(self):
-        # 1. Coordinate upload run checkpoint
-        if hasattr(self, "frame_resume_coords"):
-            if self.checkpoint_mgr.has_active_coords_run() and not self.is_running:
-                state = self.checkpoint_mgr.load_active_coords_run()
-                if state:
-                    fname = os.path.basename(state.file_path) or "GPX batch"
-                    done = len(state.completed_gccodes)
-                    self.frame_resume_coords.set_text(
-                        f"Unfinished upload detected: '{fname}' ({done}/{state.total} caches processed)."
-                    )
-                    self.frame_resume_coords.pack(fill="x", pady=6, padx=6, before=self.coords_opt_frame)
+        """Show / hide the 'Unfinished ... Resume / Discard' bar of every kind of run."""
+        for kind in KINDS:
+            banner = getattr(self, f"frame_resume_{kind}", None)
+            if banner is None:
+                continue
+            state = self.checkpoint_mgr.load_run(kind)
+            if state and state.unfinished and not self.is_running:
+                banner.set_text(self._resume_text(kind, state))
+                banner.pack(fill="x", pady=6, padx=6, before=self._resume_anchor(kind))
             else:
-                self.frame_resume_coords.pack_forget()
+                banner.pack_forget()
 
-        # 2. Bulk logging run checkpoint
-        if hasattr(self, "frame_resume_logging"):
-            if self.checkpoint_mgr.has_active_logging_run() and not self.is_running:
-                log_state = self.checkpoint_mgr.load_active_logging_run()
-                if log_state:
-                    done = len(log_state.completed_gccodes)
-                    self.frame_resume_logging.set_text(
-                        f"Unfinished bulk logging detected: {done}/{log_state.total} caches logged ({log_state.log_type_key})."
-                    )
-                    self.frame_resume_logging.pack(fill="x", pady=6, padx=6, before=self.btn_log_start.master)
+    def _resolve_unfinished(self, kind: str) -> str:
+        """Before a NEW run of this kind: when an unfinished one exists, ask what to do with it.
+        Returns "" (nothing unfinished), "new" (it was discarded), "resume" (it is being resumed instead) or "cancel"."""
+        state = self.checkpoint_mgr.load_run(kind)
+        if not (state and state.unfinished):
+            return ""
+        answer = messagebox.askyesnocancel(
+            tr("Unfinished run"),
+            tr("There is an unfinished {what}: {done} of {total} done.", what=self._run_what(kind),
+               done=state.done_count, total=state.total_count)
+            + "\n\n" + tr("Yes - continue it\nNo - discard it and start the new run\nCancel - do nothing"),
+            parent=self.root)
+        if answer is None:
+            return "cancel"
+        if answer:
+            self._resume_run(kind)
+            return "resume"
+        self.checkpoint_mgr.discard_run(kind)
+        self._check_active_checkpoint()
+        self.log(f"Discarded the unfinished {kind} run.", "info")
+        return "new"
+
+    def _resume_run(self, kind: str):
+        {"coords": self._on_resume_coords_clicked, "logging": self._on_resume_logging_clicked,
+         "ignore": lambda: self._on_resume_ignore_clicked("ignore"),
+         "unignore": lambda: self._on_resume_ignore_clicked("unignore")}[kind]()
+
+    def _discard_run(self, kind: str):
+        if messagebox.askyesno(tr("Discard checkpoint"), tr("Discard progress from the unfinished {what}?", what=self._run_what(kind)), parent=self.root):
+            self.checkpoint_mgr.discard_run(kind)
+            self._check_active_checkpoint()
+            self.log(f"Discarded the unfinished {kind} run.", "info")
+
+    def _accounts_for_resume(self, state) -> Optional[list]:
+        """The extra accounts (AccountConfig) of a saved run; None - after a message - when the run cannot go on with
+        the account that is active now (it belongs to another one)."""
+        active = self._active_username()
+        if state.accounts and state.accounts[0].lower() != active.lower():
+            messagebox.showwarning(
+                tr("Resume"), tr("This run belongs to the account '{account}'. Switch to that account first.", account=state.accounts[0]),
+                parent=self.root)
+            return None
+        extras = []
+        for name in state.accounts[1:]:
+            acc = self.config_mgr.get_account_by_username(name)
+            if acc and acc.password:
+                extras.append(acc)
             else:
-                self.frame_resume_logging.pack_forget()
+                self.log(f"Account '{name}' of the unfinished run is no longer available and is skipped.", "warning")
+        return extras
 
-    def _on_resume_coords_clicked(self):
-        state = self.checkpoint_mgr.load_active_coords_run()
-        if not state:
-            self.frame_resume_coords.pack_forget()
-            return
-
-        if state.file_path and os.path.exists(state.file_path):
-            self.coords_path_entry.delete(0, "end")
-            self.coords_path_entry.insert(0, state.file_path)
-            self._load_coords_from_path(state.file_path)
-        elif not self.loaded_waypoints:
-            messagebox.showwarning(tr("Resume upload"), tr("Source file was moved or deleted:\n{file_path}\nPlease re-select the file.", file_path=state.file_path), parent=self.root)
-            return
-
-        self.coords_mode_var.set(state.mode)
-        saved_logs = self.checkpoint_mgr.read_saved_logs(25)
-        if saved_logs:
-            self.log("--- Restoring recent log from previous interrupted run ---", "info")
-            for line in saved_logs:
+    def _restore_saved_log(self, kind: str):
+        saved = self.checkpoint_mgr.read_logs(kind, 25)
+        if saved:
+            self.log("--- Restoring recent log from the previous run ---", "info")
+            for line in saved:
                 self.txt_console.insert("end", f"{line}\n")
             self.txt_console.see("end")
 
-        done_count = len(state.completed_gccodes)
-        self.log(f"Resuming upload from checkpoint: {done_count}/{state.total} caches already completed.", "info")
+    def _on_resume_coords_clicked(self):
+        if not self.checkpoint_mgr.load_run("coords"):
+            self.frame_resume_coords.pack_forget()
+            return
+        self._restore_saved_log("coords")
         self._start_coords_upload(resume=True)
 
     def _on_discard_coords_clicked(self):
-        if messagebox.askyesno(tr("Discard checkpoint"), tr("Discard progress from the unfinished upload?"), parent=self.root):
-            self.checkpoint_mgr.discard_coords_run()
-            self.frame_resume_coords.pack_forget()
-            self.log("Discarded unfinished upload checkpoint.", "info")
+        self._discard_run("coords")
 
     def _on_resume_logging_clicked(self):
-        state = self.checkpoint_mgr.load_active_logging_run()
-        if not state:
+        if not self.checkpoint_mgr.load_run("logging"):
             self.frame_resume_logging.pack_forget()
             return
-
-        self.txt_gc_codes.delete("1.0", "end")
-        self.txt_gc_codes.insert("1.0", self._dated_codes_text(state.all_gccodes, state.code_dates))
-        if state.date_str:
-            self.entry_date.delete(0, "end")
-            self.entry_date.insert(0, state.date_str)
-            self._refresh_log_date_arrows()
-        if state.log_text:
-            self.txt_log_message.delete("1.0", "end")
-            self.txt_log_message.insert("1.0", state.log_text)
-        if state.log_type_key in self.LOG_TYPE_DISPLAY:
-            self.combo_log_type.set(self.LOG_TYPE_DISPLAY[state.log_type_key])
-
-        saved_logs = self.checkpoint_mgr.read_saved_logging_logs(25)
-        if saved_logs:
-            self.log("--- Restoring recent log from previous interrupted run ---", "info")
-            for line in saved_logs:
-                self.txt_console.insert("end", f"{line}\n")
-            self.txt_console.see("end")
-
-        done_count = len(state.completed_gccodes)
-        self.log(f"Resuming bulk logging from checkpoint: {done_count}/{state.total} caches already completed.", "info")
+        self._restore_saved_log("logging")
         self._start_bulk_logging(resume=True)
 
     def _on_discard_logging_clicked(self):
-        if messagebox.askyesno(tr("Discard checkpoint"), tr("Discard progress from the unfinished bulk logging?"), parent=self.root):
-            self.checkpoint_mgr.discard_logging_run()
-            self.frame_resume_logging.pack_forget()
-            self.log("Discarded unfinished bulk logging checkpoint.", "info")
+        self._discard_run("logging")
+
+    def _on_resume_ignore_clicked(self, kind: str):
+        if not self.checkpoint_mgr.load_run(kind):
+            getattr(self, f"frame_resume_{kind}").pack_forget()
+            return
+        self._restore_saved_log(kind)
+        self._start_ignore_run(kind, resume=True)
 
     def _start_coords_upload(self, resume: bool = False):
-        if not self.loaded_waypoints:
-            messagebox.showwarning(tr("Upload"), tr("No waypoints loaded. Choose a GPX file first."), parent=self.root)
-            return
-        upload_coords = self.var_upload_coords.get()
-        upload_notes = self.var_upload_notes.get()
-        if not upload_coords and not upload_notes:
-            messagebox.showwarning(tr("Upload"), tr("Please select at least one item to upload (Coordinates or Personal notes)."), parent=self.root)
-            return
         if self._refuse_start():
             return
+        active = self._active_username()
+        if resume:
+            # continue a saved run: everything comes from what it was started with, not from the form
+            state = self.checkpoint_mgr.load_run("coords")
+            if not state:
+                return
+            saved = state.settings
+            extras = self._accounts_for_resume(state)
+            if extras is None:
+                return
+            files = [f for f in (saved.get("files") or [saved.get("file_path", "")]) if f and os.path.exists(f)]
+            if not files:
+                messagebox.showwarning(tr("Resume upload"), tr("Source file was moved or deleted:\n{file_path}\nPlease re-select the file.", file_path=saved.get("file_path", "")), parent=self.root)
+                return
+            upload_coords = bool(saved.get("upload_coords", self.var_upload_coords.get()))
+            upload_notes = bool(saved.get("upload_notes", self.var_upload_notes.get()))
+            mode = saved.get("mode") or CoordinateUploader.MODE_OVERWRITE_ALL
+            f_cfg = FilterConfig(excluded_types=list(saved.get("excluded_types", self.config.coords_filters.excluded_types)))
+            waypoints = [w for w in self._read_waypoints(files)[0] if not f_cfg.is_excluded(w.cache_type)]
+            source_path = saved.get("file_path", "")
+            if not waypoints:
+                messagebox.showwarning(tr("Upload"), tr("No waypoints loaded. Choose a GPX file first."), parent=self.root)
+                return
+            if state.all_gccodes and {w.gccode for w in waypoints} != set(state.all_gccodes):
+                self.log("The source file has changed since the run started; caches that are no longer in it are not uploaded.", "warning")
+            self.log(f"Resuming the upload: {state.done_count} of {state.total_count} already done.", "info")
+        else:
+            if not self.loaded_waypoints:
+                messagebox.showwarning(tr("Upload"), tr("No waypoints loaded. Choose a GPX file first."), parent=self.root)
+                return
+            upload_coords = self.var_upload_coords.get()
+            upload_notes = self.var_upload_notes.get()
+            if not upload_coords and not upload_notes:
+                messagebox.showwarning(tr("Upload"), tr("Please select at least one item to upload (Coordinates or Personal notes)."), parent=self.root)
+                return
+            choice = self._resolve_unfinished("coords")
+            if choice in ("cancel", "resume"):
+                return
+            extras = self._extra_accounts(self.picker_coords_accounts)
+            if extras and not messagebox.askyesno(
+                    tr("Upload"), tr("Upload data of {count} caches?", count=len(self.loaded_waypoints)) + self._accounts_confirm_text(extras),
+                    parent=self.root):
+                return
+            mode = self.coords_mode_var.get()
+            source_path = self.coords_path_entry.get().strip()
+            waypoints = list(self.loaded_waypoints)      # snapshot: loading another file meanwhile must not change this run
+            f_cfg = copy.deepcopy(self.config.coords_filters)  # snapshot: toggling icons mid-run must not change this run
 
-        extras = [] if resume else self._extra_accounts(self.picker_coords_accounts)
-        if resume and self.picker_coords_accounts.selected():
-            self.log("Resuming covers only the account the upload was started for; the other ticked accounts are not included.", "info")
-        if extras and not messagebox.askyesno(
-                tr("Upload"), tr("Upload data of {count} caches?", count=len(self.loaded_waypoints)) + self._accounts_confirm_text(extras),
-                parent=self.root):
-            return
+        session = RunSession(
+            self.checkpoint_mgr, "coords", [w.gccode for w in waypoints], [active] + [a.username for a in extras],
+            {"files": self._coords_source_files() if not resume else saved.get("files", []), "file_path": source_path,
+             "mode": mode, "upload_coords": upload_coords, "upload_notes": upload_notes,
+             "excluded_types": list(f_cfg.excluded_types)}, resume=resume)
 
         self._begin_run("Coordinates upload")
         self.btn_coords_start.configure(state="disabled")
         self.btn_coords_pause.configure(state="normal", text=PAUSE_ICON)
         self.btn_coords_stop.configure(state="normal")
         self.progress_bar.set(0)
-
-        if hasattr(self, "frame_resume_coords"):
-            self.frame_resume_coords.pack_forget()
-
-        mode = self.coords_mode_var.get()
-        source_path = self.coords_path_entry.get().strip()
-        waypoints = list(self.loaded_waypoints)      # snapshot: loading another file meanwhile must not change this run
-        uploader = CoordinateUploader(
-            self.client,
-            self.safety,
-            checkpoint_manager=self.checkpoint_mgr,
-            geodeep_config=self.config.geodeep_notes
-        )
+        self.frame_resume_coords.pack_forget()
 
         def worker():
             try:
-                f_cfg = copy.deepcopy(self.config.coords_filters)  # snapshot: toggling icons mid-run must not change this run
-
-                def run_one(client, username, is_primary):
+                def run_one(client, username, is_primary, handle):
                     label = f"[{username}] " if extras else ""
 
                     def on_progress(idx, total, pct, eta, item):
                         self.root.after(0, lambda: self._update_progress_ui(idx, total, pct, eta, f"{label}Uploading {item.gccode}"))
-                    # other accounts: own throw-away client, no checkpoint (only the first account can be resumed)
-                    up = uploader if is_primary else CoordinateUploader(
-                        client, self.safety, checkpoint_manager=None, geodeep_config=self.config.geodeep_notes)
-                    return up.run(
+                    # other accounts: their own throw-away client
+                    return CoordinateUploader(
+                        client if not is_primary else self.client, self.safety, geodeep_config=self.config.geodeep_notes).run(
                         waypoints,
                         mode=mode,
                         upload_coords=upload_coords,
@@ -2188,13 +2253,13 @@ class UltimateApp:
                         on_progress=on_progress,
                         on_log=self.log,
                         source_file_path=source_path,
-                        resume=resume and is_primary,
+                        checkpoint=handle,
                         filters=f_cfg,
                         geodeep_config=self.config.geodeep_notes
                     )
 
-                res = run_on_accounts(self.client, self._active_username(), extras, self.safety, run_one, self.log,
-                                      item_count=len(waypoints))
+                res = run_on_accounts(self.client, active, extras, self.safety, run_one, self.log,
+                                      item_count=len(waypoints), session=session)
                 self.root.after(0, self._reset_controls)
                 self.root.after(0, lambda: self._on_operation_done("Coordinates upload", res))
             except Exception as e:
@@ -2534,6 +2599,13 @@ class UltimateApp:
             return
 
         mode = self.logger_mode_var.get() if hasattr(self, "logger_mode_var") else "CREATE"
+        resume_state = None
+        if resume:
+            resume_state = self.checkpoint_mgr.load_run("logging")
+            if not resume_state:
+                self.frame_resume_logging.pack_forget()
+                return
+            mode = "CREATE"                      # only creating logs can be resumed
 
         # 0. DRAFTS Mode (Send drafts): publishes the drafts of the account, optionally changing type / date / text
         if mode in ("DRAFTS", "CONCEPTS"):
@@ -2584,6 +2656,8 @@ class UltimateApp:
 
         raw_text = self.txt_gc_codes.get("1.0", "end").strip()
         codes, code_dates = parse_dated_codes(raw_text)   # code_dates: per-code log date from [DD-MM-YYYY] headers
+        if resume_state:                                   # a saved run goes on with ITS caches, date, type and text
+            codes, code_dates = list(resume_state.all_gccodes), dict(resume_state.settings.get("code_dates") or {})
         if not codes:
             messagebox.showwarning(tr("Log caches"), tr("No valid GC codes found. Please paste GC codes or import a GPX."), parent=self.root)
             return
@@ -2689,20 +2763,33 @@ class UltimateApp:
             return
 
         # 3. CREATE Mode
-        display_name = self.combo_log_type.get()
-        type_key = "FOUND"
-        for k, v in self.LOG_TYPE_DISPLAY.items():
-            if v == display_name:
-                type_key = k
-                break
+        if resume_state:
+            saved = resume_state.settings
+            type_key, date_str, log_text = saved.get("log_type_key", "FOUND"), saved.get("date_str", ""), saved.get("log_text", "")
+            self.log(f"Resuming bulk logging: {resume_state.done_count} of {resume_state.total_count} already done.", "info")
+        else:
+            display_name = self.combo_log_type.get()
+            type_key = "FOUND"
+            for k, v in self.LOG_TYPE_DISPLAY.items():
+                if v == display_name:
+                    type_key = k
+                    break
 
-        if type_key == "NEEDS_REVIEWER_ATTENTION":
-            if not messagebox.askyesno(tr("Warning"), tr("You selected 'Needs archive'. This alerts reviewers to ALL listed caches. Continue?"), parent=self.root):
+            if type_key == "NEEDS_REVIEWER_ATTENTION":
+                if not messagebox.askyesno(tr("Warning"), tr("You selected 'Needs archive'. This alerts reviewers to ALL listed caches. Continue?"), parent=self.root):
+                    return
+
+            date_str = self._parse_to_iso_date(self.entry_date.get())
+            log_text = self.txt_log_message.get("1.0", "end").strip()
+            choice = self._resolve_unfinished("logging")
+            if choice in ("cancel", "resume"):
                 return
 
-        date_str = self._parse_to_iso_date(self.entry_date.get())
-        log_text = self.txt_log_message.get("1.0", "end").strip()
-
+        active = self._active_username()
+        session = RunSession(
+            self.checkpoint_mgr, "logging", codes, [active],
+            {"log_type_key": type_key, "date_str": date_str, "log_text": log_text, "code_dates": code_dates,
+             "excluded_types": list(self.config.filters.excluded_types)}, resume=resume)
         if hasattr(self, "frame_resume_logging"):
             self.frame_resume_logging.pack_forget()
 
@@ -2721,21 +2808,25 @@ class UltimateApp:
 
         def worker():
             try:
-                f_cfg = copy.deepcopy(self.config.filters)  # snapshot: toggling icons mid-run must not change this run
-                res = logger.run_log(
-                    codes,
-                    log_type_key=type_key,
-                    date_str=date_str,
-                    log_text=log_text,
-                    skip_already_found=True,
-                    filters=f_cfg,
-                    code_dates=code_dates,
-                    **answers,
-                    checkpoint_manager=self.checkpoint_mgr,
-                    resume=resume,
-                    on_progress=on_progress,
-                    on_log=self.log
-                )
+                f_cfg = (FilterConfig(excluded_types=list(resume_state.settings["excluded_types"]))
+                         if resume_state and "excluded_types" in resume_state.settings
+                         else copy.deepcopy(self.config.filters))  # snapshot: toggling icons mid-run must not change this run
+                def run_one(client, username, is_primary, handle):
+                    return logger.run_log(
+                        codes,
+                        log_type_key=type_key,
+                        date_str=date_str,
+                        log_text=log_text,
+                        skip_already_found=True,
+                        filters=f_cfg,
+                        code_dates=code_dates,
+                        **answers,
+                        checkpoint=handle,
+                        on_progress=on_progress,
+                        on_log=self.log
+                    )
+                res = run_on_accounts(self.client, active, [], self.safety, run_one, self.log,
+                                      item_count=len(codes), session=session)
                 self.root.after(0, self._reset_controls)
                 self.root.after(0, lambda: self._on_operation_done("Bulk logging", res))
             except Exception as e:
@@ -3037,80 +3128,87 @@ class UltimateApp:
         messagebox.showinfo(tr("Caches loaded"), tr("Loaded {count} caches into the GC codes box.", count=len(codes)), parent=self.root)
 
     def _start_bulk_ignore(self):
+        self._start_ignore_run("ignore")
+
+    def _start_bulk_unignore(self):
+        self._start_ignore_run("unignore")
+
+    def _start_ignore_run(self, kind: str, resume: bool = False):
+        """Add the caches of the box to the Ignore list ("ignore") or remove them ("unignore"), for the active account
+        and the ticked extra accounts; or - with resume - go on with the saved run."""
         if self._refuse_start():
             return
-        raw = self.txt_ignore_codes.get("1.0", "end").strip()
-        codes = extract_gc_codes_from_string(raw)
-        if not codes:
-            messagebox.showwarning(tr("Ignore"), tr("No GC codes found to ignore."), parent=self.root)
-            return
+        ignoring = kind == "ignore"
+        active = self._active_username()
+        if resume:
+            state = self.checkpoint_mgr.load_run(kind)
+            if not state:
+                return
+            extras = self._accounts_for_resume(state)
+            if extras is None:
+                return
+            codes = list(state.all_gccodes)
+            source_list = state.settings.get("source_list") or None
+            remove_from_list = bool(state.settings.get("remove_from_source_list"))
+            self.log(f"Resuming: {state.done_count} of {state.total_count} already done.", "info")
+        else:
+            raw = self.txt_ignore_codes.get("1.0", "end").strip()
+            codes = extract_gc_codes_from_string(raw)
+            if not codes:
+                if ignoring:
+                    messagebox.showwarning(tr("Ignore"), tr("No GC codes found to ignore."), parent=self.root)
+                else:
+                    messagebox.showwarning(tr("Un-ignore"), tr("No GC codes found to un-ignore."), parent=self.root)
+                return
+            choice = self._resolve_unfinished(kind)
+            if choice in ("cancel", "resume"):
+                return
+            extras = self._extra_accounts(self.picker_ignore_accounts)
+            remove_from_list = self.var_empty_source_list.get() if ignoring else False
+            source_list = self.ignore_source_list_code if ignoring else None
+            if ignoring:
+                confirm_extra = f"\n(Items will also be removed from list {source_list})" if remove_from_list and source_list else ""
+                confirm_extra += self._accounts_confirm_text(extras)
+                question = tr("Add {count} caches to Ignore list?{confirm_extra}", count=len(codes), confirm_extra=confirm_extra)
+            else:
+                question = tr("Remove {count} caches from Ignore list (un-ignore)?", count=len(codes)) + self._accounts_confirm_text(extras)
+            if not messagebox.askyesno(tr("Confirm"), question, parent=self.root):
+                return
 
-        remove_from_list = self.var_empty_source_list.get()
-        source_list = self.ignore_source_list_code
-        confirm_extra = f"\n(Items will also be removed from list {source_list})" if remove_from_list and source_list else ""
-        extras = self._extra_accounts(self.picker_ignore_accounts)
-        confirm_extra += self._accounts_confirm_text(extras)
-        if not messagebox.askyesno(tr("Confirm"), tr("Add {count} caches to Ignore list?{confirm_extra}", count=len(codes), confirm_extra=confirm_extra), parent=self.root):
-            return
-
-        self._begin_run("Ignore list")
+        title = "Ignore list" if ignoring else "Un-ignore list"
+        session = RunSession(
+            self.checkpoint_mgr, kind, codes, [active] + [a.username for a in extras],
+            {"source_list": source_list, "remove_from_source_list": remove_from_list}, resume=resume)
+        self._begin_run(title)
+        getattr(self, f"frame_resume_{kind}").pack_forget()
         logger = CacheLogger(self.client, self.safety)
 
         def worker():
             try:
-                def run_one(client, username, is_primary):
+                def run_one(client, username, is_primary, handle):
+                    lg = logger if is_primary else CacheLogger(client, self.safety)
+                    if not ignoring:
+                        return lg.run_unignore(codes, on_log=self.log, checkpoint=handle)
                     # the source list is a list of the active account: it is only emptied there
-                    return (logger if is_primary else CacheLogger(client, self.safety)).run_ignore(
+                    return lg.run_ignore(
                         codes,
                         on_log=self.log,
                         source_list_code=source_list if is_primary else None,
-                        remove_from_source_list=remove_from_list and is_primary
+                        remove_from_source_list=remove_from_list and is_primary,
+                        checkpoint=handle
                     )
-                res = run_on_accounts(self.client, self._active_username(), extras, self.safety, run_one, self.log,
-                                      item_count=len(codes))
+                res = run_on_accounts(self.client, active, extras, self.safety, run_one, self.log,
+                                      item_count=len(codes), session=session)
                 self.root.after(0, self._reset_controls)
-                self.root.after(0, lambda: self._on_operation_done("Ignore list", res))
+                self.root.after(0, lambda: self._on_operation_done(title, res))
             except Exception as e:
                 err_msg = str(e)
-                self.log(f"Error during ignore update: {err_msg}", "error")
+                self.log(f"Error during {'ignore' if ignoring else 'un-ignore'} update: {err_msg}", "error")
                 self.root.after(0, self._reset_controls)
-                self.root.after(0, lambda m=err_msg: self._on_operation_error("Ignore list", m))
+                self.root.after(0, lambda m=err_msg: self._on_operation_error(title, m))
             finally:
                 self.root.after(0, self._reset_controls)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _start_bulk_unignore(self):
-        if self._refuse_start():
-            return
-        raw = self.txt_ignore_codes.get("1.0", "end").strip()
-        codes = extract_gc_codes_from_string(raw)
-        if not codes:
-            messagebox.showwarning(tr("Un-ignore"), tr("No GC codes found to un-ignore."), parent=self.root)
-            return
-
-        extras = self._extra_accounts(self.picker_ignore_accounts)
-        if not messagebox.askyesno(tr("Confirm"), tr("Remove {count} caches from Ignore list (un-ignore)?", count=len(codes)) + self._accounts_confirm_text(extras), parent=self.root):
-            return
-
-        self._begin_run("Un-ignore list")
-        logger = CacheLogger(self.client, self.safety)
-
-        def worker():
-            try:
-                def run_one(client, username, is_primary):
-                    return (logger if is_primary else CacheLogger(client, self.safety)).run_unignore(codes, on_log=self.log)
-                res = run_on_accounts(self.client, self._active_username(), extras, self.safety, run_one, self.log,
-                                      item_count=len(codes))
-                self.root.after(0, self._reset_controls)
-                self.root.after(0, lambda: self._on_operation_done("Un-ignore list", res))
-            except Exception as e:
-                err_msg = str(e)
-                self.log(f"Error during un-ignore update: {err_msg}", "error")
-                self.root.after(0, self._reset_controls)
-                self.root.after(0, lambda m=err_msg: self._on_operation_error("Un-ignore list", m))
-            finally:
-                self.root.after(0, self._reset_controls)
+                self.root.after(0, self._check_active_checkpoint)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -4275,6 +4373,8 @@ class UltimateApp:
             self._show_completion_dialog(title, res)
         else:
             self.log(f"{title} stopped by user.", "warning")
+            if res.get("resumable"):
+                self.log("It is saved: continue it later with the 'Resume' bar on its tab (or discard it there).", "info")
 
     def _on_operation_error(self, title: str, error_msg: str):
         self._flush_log_buffer()

@@ -288,6 +288,21 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    "coordinate upload": "Koordinaten-Upload",
+    "bulk logging": "Massen-Logging",
+    "ignore run": "Ignorieren-Lauf",
+    "un-ignore run": "Lauf zum Entfernen von der Ignorierliste",
+    "Unfinished {what}: {done} of {total} done.": "Unvollständig – {what}: {done} von {total} erledigt.",
+    "Unfinished run": "Unvollständiger Lauf",
+    "There is an unfinished {what}: {done} of {total} done.": "Es gibt einen unvollständigen Vorgang ({what}): {done} von {total} erledigt.",
+    "Yes - continue it\nNo - discard it and start the new run\nCancel - do nothing": "Ja – fortsetzen\nNein – verwerfen und den neuen Lauf starten\nAbbrechen – nichts tun",
+    "Discard progress from the unfinished {what}?": "Fortschritt des unvollständigen Vorgangs verwerfen ({what})?",
+    "Resume": "Fortsetzen",
+    "This run belongs to the account '{account}'. Switch to that account first.": "Dieser Lauf gehört zum Konto „{account}“. Wechseln Sie zuerst zu diesem Konto.",
+    "▶ Resume": "▶ Fortsetzen",
+})
+
+CATALOG.update({
     "+ Add accounts": "+ Konten hinzufügen",
 })
 

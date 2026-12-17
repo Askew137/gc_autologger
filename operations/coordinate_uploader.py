@@ -12,11 +12,11 @@ from core.cache_types import classify
 from core.gpx_parser import WaypointItem, filter_geodeep_note
 from core.client import GeocachingClient
 from core.safety import SafetyManager
-from core.checkpoint import RunCheckpointManager
+from core.checkpoint import RunHandle
 
 
 class CoordinateUploader:
-    """Manages the execution of coordinate upload batches with persistent checkpoint recovery."""
+    """Manages the execution of coordinate upload batches (resumable through the RunHandle given to run())."""
 
     MODE_OVERWRITE_ALL = "OVERWRITE_ALL"
     MODE_UNMODIFIED_ONLY = "UNMODIFIED_ONLY"
@@ -25,12 +25,10 @@ class CoordinateUploader:
         self,
         client: GeocachingClient,
         safety: SafetyManager,
-        checkpoint_manager: Optional[RunCheckpointManager] = None,
         geodeep_config: Optional[Any] = None
     ):
         self.client = client
         self.safety = safety
-        self.checkpoint_manager = checkpoint_manager
         self.geodeep_config = geodeep_config
 
     def run(
@@ -42,7 +40,7 @@ class CoordinateUploader:
         on_progress: Optional[Callable[[int, int, float, Optional[float], WaypointItem], None]] = None,
         on_log: Optional[Callable[[str, str], None]] = None,
         source_file_path: str = "",
-        resume: bool = False,
+        checkpoint: Optional[RunHandle] = None,
         filters: Optional[Any] = None,
         geodeep_config: Optional[Any] = None
     ) -> Dict[str, Any]:
@@ -67,24 +65,12 @@ class CoordinateUploader:
         start_time = time.time()
         processed_times: List[float] = []
 
-        # Checkpoint integration
-        already_completed_set = set()
-        if self.checkpoint_manager:
-            if resume:
-                active_state = self.checkpoint_manager.load_active_coords_run()
-                if active_state:
-                    already_completed_set = set(active_state.completed_gccodes)
-            else:
-                file_p = source_file_path or (items[0].source_file if items else "")
-                self.checkpoint_manager.start_coords_run(
-                    file_path=file_p,
-                    mode=mode,
-                    total=total
-                )
+        # Resume: caches this account has finished in an earlier part of the run
+        already_completed_set = checkpoint.done() if checkpoint else set()
 
         def log(msg: str, level: str = "info"):
-            if self.checkpoint_manager:
-                self.checkpoint_manager.append_log(msg)
+            if checkpoint:
+                checkpoint.log(msg)
             if on_log:
                 on_log(msg, level)
             else:
@@ -97,7 +83,7 @@ class CoordinateUploader:
             action_parts.append("personal notes")
         action_desc = " & ".join(action_parts) or "nothing selected"
 
-        if resume and already_completed_set:
+        if already_completed_set:
             log(f"Resuming upload: {len(already_completed_set)}/{total} caches already completed in prior run ({action_desc}).", "info")
         else:
             log(f"Starting upload for {total} caches ({action_desc})...", "info")
@@ -153,8 +139,8 @@ class CoordinateUploader:
                 if is_filtered:
                     log(f"{prefix} ⏭️ Skipped: Cache type filtered out.", "info")
                     skipped_count += 1
-                    if self.checkpoint_manager:
-                        self.checkpoint_manager.record_coord_item(item.gccode, success=True)
+                    if checkpoint:
+                        checkpoint.record(item.gccode, True)
                     if on_progress:
                         percent = (idx / total) * 100
                         on_progress(idx, total, percent, None, item)
@@ -252,18 +238,18 @@ class CoordinateUploader:
                     fail_reasons.append(f"Note: {note_msg}")
                 reason_str = "; ".join(fail_reasons)
                 failed_items.append({"gccode": item.gccode, "reason": reason_str})
-                if self.checkpoint_manager:
-                    self.checkpoint_manager.record_coord_item(item.gccode, success=False, reason=reason_str)
+                if checkpoint:
+                    checkpoint.record(item.gccode, False, reason_str)
                 log(combined_msg, "error")
             elif all_skipped:
                 skipped_count += 1
-                if self.checkpoint_manager:
-                    self.checkpoint_manager.record_coord_item(item.gccode, success=True)
+                if checkpoint:
+                    checkpoint.record(item.gccode, True)
                 log(combined_msg, "warning" if (coords_status == "SKIPPED" or note_status == "SKIPPED_EXISTS") else "info")
             else:
                 success_count += 1
-                if self.checkpoint_manager:
-                    self.checkpoint_manager.record_coord_item(item.gccode, success=True)
+                if checkpoint:
+                    checkpoint.record(item.gccode, True)
                 log(combined_msg, "success")
 
             # Progress & ETA calculation
@@ -283,13 +269,7 @@ class CoordinateUploader:
                     log("Upload interrupted.", "warning")
                     break
 
-        # Checkpoint cleanup / archive
         is_cancelled = self.safety.is_cancelled
-        if self.checkpoint_manager:
-            if is_cancelled:
-                self.checkpoint_manager.finish_coords_run(status="cancelled")
-            else:
-                self.checkpoint_manager.finish_coords_run(status="completed")
 
         total_elapsed = time.time() - start_time
         summary = {

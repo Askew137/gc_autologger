@@ -288,6 +288,21 @@ CATALOG.update({
 })
 
 CATALOG.update({
+    "coordinate upload": "nahrávání souřadnic",
+    "bulk logging": "hromadné logování",
+    "ignore run": "přidávání do ignorovaných",
+    "un-ignore run": "odebírání z ignorovaných",
+    "Unfinished {what}: {done} of {total} done.": "Nedokončeno – {what}: hotovo {done} z {total}.",
+    "Unfinished run": "Nedokončený běh",
+    "There is an unfinished {what}: {done} of {total} done.": "Existuje nedokončené {what}: hotovo {done} z {total}.",
+    "Yes - continue it\nNo - discard it and start the new run\nCancel - do nothing": "Ano – pokračovat v něm\nNe – zahodit ho a spustit nový běh\nZrušit – nic nedělat",
+    "Discard progress from the unfinished {what}?": "Zahodit rozpracovaný postup – {what}?",
+    "Resume": "Pokračovat",
+    "This run belongs to the account '{account}'. Switch to that account first.": "Tento běh patří účtu „{account}“. Nejdřív přepněte na tento účet.",
+    "▶ Resume": "▶ Pokračovat",
+})
+
+CATALOG.update({
     "+ Add accounts": "+ Přidat účty",
 })
 

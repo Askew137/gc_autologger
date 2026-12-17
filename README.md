@@ -18,7 +18,7 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
   1. **Complete Overwrite**: Updates coordinates for all caches in your GPX/LOC file.
   2. **Only Unmodified**: Automatically checks Geocaching.com and only updates caches that don't already have corrected coordinates.
 * **Smart GPX Parser**: Reads standard waypoints (`<wpt>`), c:geo exports, GSAK tags (`LatBeforeCorrect`), GeoGet, and child final waypoints (`FN...`, `FZ...`). Supports exports from GSAK, GeoGet, Cachly, Garmin, Geodeep, UNI, and FULL GPX.
-* **Crash Recovery & Checkpointing**: If an upload is paused, stopped, or interrupted by an unexpected crash, GC Autologger automatically saves a checkpoint and offers a 1-click **Resume upload** button.
+* **Stop & resume**: coordinate uploads, bulk logging, ignore and un-ignore runs can be stopped (or interrupted by closing the app or a crash) and continued later. The run is saved - with its caches, settings and, per account, what is done - and the tab offers **Resume / Discard**. One unfinished run of each kind can wait at the same time; starting a new run of a kind that has one asks what to do with it.
 
 ### 📝 Bulk Logging Engine
 * **High-Speed tRPC Batching**: Submits logs via Geocaching.com's modern batch endpoint `/api/live/v1/trpc/web.logs.createGeocacheLog`.

@@ -83,6 +83,7 @@ def make_app():
         setattr(ga.messagebox, name, lambda *a, **k: None)
     for name in ("askyesno", "askokcancel", "askretrycancel"):
         setattr(ga.messagebox, name, lambda *a, **k: True)
+    ga.messagebox.askyesnocancel = lambda *a, **k: None
     return ga.UltimateApp()
 
 
