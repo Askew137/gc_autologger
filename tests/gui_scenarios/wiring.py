@@ -32,7 +32,9 @@ def main(app):
         app.is_running = False
         app._start_bulk_logging()
         wait_for(app, lambda: key in seen, what=f"{key} call")
-        wait_for(app, lambda: not app._run_locked, what="the finished run to unlock the settings")   # slower on Windows
+        # the UI thread unlocks the widgets one after another (slower on CI): wait for the last ones
+        wait_for(app, lambda: not app._run_locked and app.combo_drafts_source.cget("state") != "disabled",
+                 what="the finished run to unlock the settings")
         return seen[key]
 
     kw = start("Send drafts", "drafts")
