@@ -32,6 +32,7 @@ def main(app):
         app.is_running = False
         app._start_bulk_logging()
         wait_for(app, lambda: key in seen, what=f"{key} call")
+        wait_for(app, lambda: not app._run_locked, what="the finished run to unlock the settings")   # slower on Windows
         return seen[key]
 
     kw = start("Send drafts", "drafts")
@@ -72,7 +73,8 @@ def main(app):
     kw = start("Send drafts", "drafts", lambda: (pick_second(), app.var_delete_drafts.set(True)))
     check(kw["delete_source_drafts"] is True, "drafts: delete_source_drafts is passed when ticked")
     app.combo_drafts_source.set(ga.tr("This account")); app._update_drafts_source_hint()
-    check(not app.chk_delete_drafts.winfo_manager() and not app.var_delete_drafts.get(), "tick disappears and resets for own account")
+    check(not app.chk_delete_drafts.winfo_manager() and not app.var_delete_drafts.get(),
+          f"tick disappears and resets for own account (manager={app.chk_delete_drafts.winfo_manager()!r}, value={app.var_delete_drafts.get()})")
     pick_second()
     check("second" in app.lbl_drafts_hint.cget("text") and "main" in app.lbl_drafts_hint.cget("text"), "the hint names both accounts")
     app._refresh_account_pickers("second"); pump(app, 0.2)
