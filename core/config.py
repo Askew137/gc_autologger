@@ -234,6 +234,8 @@ class FilterConfig:
 @dataclass
 class UpdatesConfig:
     auto_check: bool = True  # Check for updates automatically on startup
+    auto_install: bool = False  # ... and install a newer version right away, before the window opens (needs auto_check)
+    last_auto_target: str = ""  # version the automatic install was last tried for (never tried twice: no restart loop)
 
 
 @dataclass
@@ -707,7 +709,8 @@ class ConfigManager:
         # Updates
         raw_updates = data.get("updates", {})
         auto_chk = bool(raw_updates.get("auto_check", data.get("auto_update", True)))
-        updates_cfg = UpdatesConfig(auto_check=auto_chk)
+        updates_cfg = UpdatesConfig(auto_check=auto_chk, auto_install=bool(raw_updates.get("auto_install", False)),
+                                    last_auto_target=str(raw_updates.get("last_auto_target", "") or ""))
 
         cfg = AppConfig(
             accounts=accounts,

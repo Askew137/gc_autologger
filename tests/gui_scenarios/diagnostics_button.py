@@ -7,7 +7,7 @@ from core.config import get_base_dir
 
 
 def main(app):
-    app.tabview.set(app.TAB_SETTINGS); pump(app, 0.3)
+    app._show_settings(True); pump(app, 0.3)
     app.btn_diagnostics.invoke(); pump(app, 0.5)
     clip = app.root.clipboard_get()
     check("== Application" in clip and "== Folders and files" in clip, "report is on the clipboard")

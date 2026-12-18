@@ -31,7 +31,30 @@ HELP_TEXTS = {
         "Send drafts – publishes the log drafts (\"concepts\") waiting in your Geocaching.com account. "
         "Like Edit logs, every field can be set or left on \"[Keep original]\"; kept fields stay exactly as "
         "you wrote them in the field. Changed fields are applied to the log right after it is published.\n\n"
-        "Delete logs – permanently deletes your logs on these caches. Asks for confirmation first.",
+        "Delete logs – permanently deletes your logs on these caches. Asks for confirmation first.\n\n"
+        "Limitation (Edit / Delete): your log is found through the cache page. On a Premium Member Only cache an account "
+        "without premium membership gets no logbook there, so the log is reported as \"not found\" although it exists. "
+        "Creating logs and sending drafts work; edit or delete such a log on the website.",
+    ),
+    "drafts_source": (
+        "Drafts from another account",
+        "\"This account\" – sends the drafts of the account you are logged in as (normal behaviour).\n\n"
+        "Another account (the list shows your other accounts that have a stored password) – the drafts waiting in THAT "
+        "account are posted as logs by the account you are logged in as. The photos of every draft are copied too. "
+        "Log type, date and text of a draft are used as they are unless you set them in the fields on the left "
+        "(\"[Keep original]\" keeps the draft's value).\n\n"
+        "The drafts stay in the account they come from, unless you tick \"Delete the drafts after logging\": "
+        "a draft is then deleted from its account, but only after its log and ALL its photos were posted "
+        "(if anything fails, the draft is kept). The choices are not saved: every start of the app begins with "
+        "\"This account\" and nothing ticked.",
+    ),
+    "subtract_codes": (
+        "Subtract imported codes",
+        "Normally the import buttons (Import from GPX / List / console, My finds, Copy user) ADD codes to the box (the last two replace its content).\n\n"
+        "While this box is ticked these five buttons turn red and REMOVE the codes they bring from the box instead - "
+        "for example to take out of a list the caches that a list of challenge caches you do not qualify for contains. "
+        "A code that is not in the box is simply ignored. The cache type filter does not apply when removing. "
+        "The tick clears itself after one import (so the next import adds codes again) and is not saved.",
     ),
     "send_answers": (
         "Send answers",
@@ -72,7 +95,7 @@ HELP_TEXTS = {
         "Coordinates – sets the \"corrected coordinates\" of each cache on Geocaching.com from the "
         "GPX/LOC file (e.g. solved mystery caches).\n\n"
         "Personal notes – uploads the note stored in the GPX file into the cache's personal note "
-        "on the website.\n\nSupported files: .gpx and .loc (one or several files, or a whole folder).\n\nCoordinates – the corrected coordinates come from a \"Final\" waypoint of the cache (GeoGet, Full, Uni, Pocket Query, c:geo) or, in a GSAK file, from the cache itself when GSAK marks them as corrected. A .loc file only holds the plain coordinates of the cache.\n\nNotes are read from:\n• GSAK GPX – the \"GSAK\" note log or the GSAK note field\n• c:geo GPX – the personal note\n• GSAK export for Garmin – the short description (corrected coordinates only if the export also contains the Final waypoints)\n• GeoGet / Full / Uni exports – the comment of the Final waypoint\n• Groundspeak Pocket Query – only the comment of a Final waypoint (a Pocket Query does not contain your personal note)\n\nNo note at all: .loc files and GPX files without any of the above. Caches marked as archived in the file can be left out with the \"Omit archived caches\" box.",
+        "on the website.\n\nSupported files: .gpx and .loc (one or several files, or a whole folder).\n\nCoordinates – the corrected coordinates come from a \"Final\" waypoint of the cache (GeoGet, Full, Uni, Pocket Query, c:geo) or, in a GSAK file, from the cache itself when GSAK marks them as corrected. A .loc file only holds the plain coordinates of the cache.\n\nNotes are read from:\n• GSAK GPX – the \"GSAK\" note log or the GSAK note field\n• c:geo GPX – the personal note\n• GSAK export for Garmin – the short description (corrected coordinates only if the export also contains the Final waypoints)\n• GeoGet / Full / Uni exports – the comment of the Final waypoint\n• Groundspeak Pocket Query – only the comment of a Final waypoint (a Pocket Query does not contain your personal note)\n\nNo note at all: .loc files and GPX files without any of the above. Caches marked as archived in the file can be left out with the \"Omit archived\" box (Cache status).",
     ),
     "coords_mode": (
         "Upload mode",
@@ -149,7 +172,11 @@ HELP_TEXTS = {
     ),
     "updates": (
         "Application updates",
-        "Checks GitHub for a newer release of GC Autologger. Nothing is installed without your click.\n\n"
+        "Checks GitHub for a newer release of GC Autologger.\n\n"
+        "Update automatically – before the window opens the app looks for a newer release and, if there is one, "
+        "installs it and restarts, so you always work in the newest version (the start takes a few seconds longer then). If the update "
+        "cannot be done (no network, no write permission) the app just starts as it is; a version is tried only once.\n"
+        "Not ticked – a newer version only shows up on this page and in the console, you install it with the button.\n\n"
         "Windows .exe – the new exe is downloaded, checked (size and, when the release publishes one, "
         "its SHA-256 checksum) and swapped in when you press Restart. The previous exe is kept as a "
         "backup if the swap fails.\n\n"

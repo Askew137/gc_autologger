@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Tuple
 import webbrowser
@@ -43,6 +45,7 @@ from core.ai_service import AiService
 from operations.coordinate_uploader import CoordinateUploader
 from gui.filter_bar import CacheTypeFilterBar
 from gui.account_picker import AccountPicker
+from gui.radio import RadioButton
 from gui.answer_window import AnswerWindow
 from gui.banner import HatchedBanner
 from gui.ai_dialog import AiAssistantDialog
@@ -50,7 +53,7 @@ from gui.svg_icon import load_svg, native_image, render_pil
 from gui.reorder import DragReorder
 from gui.help import help_button, section_header
 from operations.cache_logger import CacheLogger, LOG_TYPE_NAMES, format_answer_message
-from operations.multi_account import run_on_accounts
+from operations.multi_account import run_on_accounts, open_account_client
 from operations.user_copy import UserLogCopier
 from core.version import __version__ as APP_VERSION
 from core import i18n
@@ -104,9 +107,8 @@ class UltimateApp:
         self._latest_release: Optional[ReleaseInfo] = None
         self._is_checking_updates = False
         self._is_installing_update = False
-        self.var_auto_update = ctk.BooleanVar(
-            value=getattr(self.config, "updates", None).auto_check if getattr(self.config, "updates", None) else True
-        )
+        self.var_auto_update = ctk.BooleanVar(value=bool(self.config.updates.auto_check and self.config.updates.auto_install))
+        self._startup_notes: List[Tuple[str, str]] = []      # (message, level) from before the console exists
 
         # Core components
         self.client: Optional[GeocachingClient] = None
@@ -142,10 +144,13 @@ class UltimateApp:
         # Send concepts & answers approval state
         self.answer_window = AnswerWindow(self, on_pending_changed=self._on_answer_pending)
 
+        self._auto_update_on_startup()                # may replace this program by the newest version and restart
         self._init_ui()
         self._set_app_icon()
         self._init_client_session()
         self._check_active_checkpoint()
+        for note, level in self._startup_notes:
+            self.log(note, level)
 
         # Automatically check for updates on startup if enabled
         if (getattr(self.config, "updates", None) and self.config.updates.auto_check
@@ -253,6 +258,7 @@ class UltimateApp:
     # --------------------------------------------------------------------------
 
     def _init_ui(self):
+        self._tab_icon_refs = []                                  # images must stay referenced
         # 1. Header Frame (Accounts & Connection status)
         self.header_frame = ctk.CTkFrame(self.root, height=65, corner_radius=0, fg_color=theme.HEADER_BG)
         self.header_frame.pack(fill="x", side="top")
@@ -265,10 +271,11 @@ class UltimateApp:
         self.tab_logger = self.tabview.add(self.TAB_LOGGER)
         self.tab_coords = self.tabview.add(self.TAB_COORDS)
         self.tab_ignore = self.tabview.add(self.TAB_IGNORE)
-        self.tab_settings = self.tabview.add(self.TAB_SETTINGS)
+        # Config & accounts is not a tab: it is a page that the gear in the header opens in place of the tabs
+        self.tab_settings = ctk.CTkFrame(self.root, corner_radius=8)
+        self._settings_visible = False
         self._add_tab_icons({
-            self.TAB_LOGGER: "tab_log", self.TAB_COORDS: "tab_coords",
-            self.TAB_IGNORE: "tab_ignore", self.TAB_SETTINGS: "tab_settings",
+            self.TAB_LOGGER: "tab_log", self.TAB_COORDS: "tab_coords", self.TAB_IGNORE: "tab_ignore",
         })
 
         self._build_tab_coords()
@@ -352,7 +359,7 @@ class UltimateApp:
         every system. macOS shows them through the native image loader (sharp on retina), elsewhere a PIL bitmap."""
         folder = os.path.join(get_bundle_dir(), "assets", "icons")
         size = 18
-        self._tab_icon_refs = []                                  # keep the images alive
+        self._tab_icon_refs = getattr(self, "_tab_icon_refs", [])    # keep the images alive
         for tab_name, file in icons.items():
             try:
                 polys = load_svg(os.path.join(folder, f"{file}.svg"), theme.resolve(("#374151", "#e5e7eb")))
@@ -374,6 +381,36 @@ class UltimateApp:
     def _on_tab_changed(self):
         self._check_active_checkpoint()
 
+    def _toggle_settings(self):
+        self._show_settings(not self._settings_visible)
+
+    def _show_settings(self, show: bool):
+        """Open (or close) the Config & accounts page that replaces the tabs while it is shown."""
+        if show == self._settings_visible:
+            return
+        self._settings_visible = show
+        if show:
+            self.tabview.pack_forget()
+            self.tab_settings.pack(fill="both", expand=True, padx=14, pady=(10, 5))
+        else:
+            self.tab_settings.pack_forget()
+            self.tabview.pack(fill="both", expand=True, padx=14, pady=(10, 5))
+        self.btn_settings.configure(fg_color=theme.ACCENT_BLUE if show else "transparent")
+        if not show:
+            self._check_active_checkpoint()
+
+    def _gear_image(self):
+        """The gear for the header (the same vector icon as before on the tab), light on the dark header bar."""
+        size = 22
+        try:
+            polys = load_svg(os.path.join(get_bundle_dir(), "assets", "icons", "tab_settings.svg"), "#e5e7eb")
+            pil = render_pil(polys, size * 4)
+            img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
+            self._tab_icon_refs.append(img)
+            return img, polys, size
+        except Exception:
+            return None, None, size
+
     def _build_header(self):
         # Logo / Title with version tag
         title_box = ctk.CTkFrame(self.header_frame, fg_color="transparent")
@@ -391,6 +428,20 @@ class UltimateApp:
             font=ctk.CTkFont(size=11, weight="bold"),
             text_color=("#64748b", "#94a3b8")
         ).pack(side="left", padx=(6, 0), pady=(4, 0))
+
+        # Gear: opens "Config & accounts" (rightmost in the bar)
+        gear, polys, gsize = self._gear_image()
+        self.btn_settings = ctk.CTkButton(
+            self.header_frame, text="" if gear else "⚙", image=gear, width=38, height=34, corner_radius=8,
+            fg_color="transparent", hover_color=theme.CARD_BORDER, command=self._toggle_settings)
+        self.btn_settings.pack(side="right", padx=(0, 12))
+        if gear and sys.platform == "darwin":
+            try:
+                native = native_image(self.btn_settings, polys, gsize)
+                self.btn_settings._image_label.configure(image=native)
+                self._tab_icon_refs.append(native)
+            except Exception:
+                pass
 
         # Connection status badge
         self.status_badge = ctk.CTkLabel(
@@ -481,17 +532,17 @@ class UltimateApp:
         self.lbl_coords_mode.grid(row=1, column=0, padx=10, pady=(4, 8), sticky="w")
 
         self.coords_mode_var = ctk.StringVar(value=CoordinateUploader.MODE_OVERWRITE_ALL)
-        self.rad_coords_overwrite = ctk.CTkRadioButton(
+        self.rad_coords_overwrite = RadioButton(
             self.coords_opt_frame,
-            text=tr("Complete overwrite (always upload / replace on web)"),
+            text=tr("Complete overwrite"),
             variable=self.coords_mode_var,
             value=CoordinateUploader.MODE_OVERWRITE_ALL
         )
         self.rad_coords_overwrite.grid(row=1, column=1, columnspan=2, padx=10, pady=(4, 4), sticky="w")
 
-        self.rad_coords_unmodified = ctk.CTkRadioButton(
+        self.rad_coords_unmodified = RadioButton(
             self.coords_opt_frame,
-            text=tr("Only unmodified (skip caches already set on web)"),
+            text=tr("Only unmodified"),
             variable=self.coords_mode_var,
             value=CoordinateUploader.MODE_UNMODIFIED_ONLY
         )
@@ -507,8 +558,10 @@ class UltimateApp:
 
         # Row 4: archived caches (the GPX says which ones are) are left out before anything is sent
         self.var_coords_skip_archived = ctk.BooleanVar(value=self.config.coords_skip_archived)
+        self.lbl_coords_status = ctk.CTkLabel(self.coords_opt_frame, text=tr("Cache status:"), font=ctk.CTkFont(weight="bold"))
+        self.lbl_coords_status.grid(row=4, column=0, padx=10, pady=(0, 8), sticky="w")
         self.chk_coords_skip_archived = ctk.CTkCheckBox(
-            self.coords_opt_frame, text=tr("Omit archived caches"), variable=self.var_coords_skip_archived,
+            self.coords_opt_frame, text=tr("Omit archived"), variable=self.var_coords_skip_archived,
             command=self._on_coords_skip_archived_changed)
         self.chk_coords_skip_archived.grid(row=4, column=1, columnspan=3, padx=10, pady=(0, 8), sticky="w")
 
@@ -719,27 +772,59 @@ class UltimateApp:
         ).pack(side="left", pady=10)
 
         # Caches of a user (own finds / another user) for a date range, loaded into the box below
+        # bottom row: while ticked, the import / load buttons (red) REMOVE their codes from the box
+        subtract_row = ctk.CTkFrame(self.frame_gc_codes_input, fg_color="transparent")
+        subtract_row.pack(side="bottom", fill="x", padx=10, pady=(0, 6))
+        self.var_subtract_codes = ctk.BooleanVar(value=False)
+        self.chk_subtract_codes = ctk.CTkCheckBox(subtract_row, text=tr("Subtract imported codes"), variable=self.var_subtract_codes,
+                                                  command=self._on_subtract_codes_changed)
+        self.chk_subtract_codes.pack(side="left", padx=4)
+        help_button(subtract_row, "subtract_codes").pack(side="left", padx=(6, 0))
         source_row = ctk.CTkFrame(self.frame_gc_codes_input, fg_color="transparent")
-        source_row.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
-        ctk.CTkButton(source_row, text=tr("My finds"), width=120, height=34, command=lambda: self._open_user_finds_dialog(False)).pack(side="left", padx=4)
-        ctk.CTkButton(source_row, text=tr("Copy user"), width=120, height=34, command=lambda: self._open_user_finds_dialog(True)).pack(side="left", padx=4)
+        source_row.pack(side="bottom", fill="x", padx=10, pady=(0, 4))
+        self.btn_my_finds = ctk.CTkButton(source_row, text=tr("My finds"), width=120, height=34, command=lambda: self._open_user_finds_dialog(False))
+        self.btn_my_finds.pack(side="left", padx=4)
+        self.btn_copy_user = ctk.CTkButton(source_row, text=tr("Copy user"), width=120, height=34, command=lambda: self._open_user_finds_dialog(True))
+        self.btn_copy_user.pack(side="left", padx=4)
+        ctk.CTkButton(source_row, text=tr("Clear codes"), width=90, height=34, fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, command=lambda: self.txt_gc_codes.delete("1.0", "end")).pack(side="left", padx=4)
 
         btn_row = ctk.CTkFrame(self.frame_gc_codes_input, fg_color="transparent")
         btn_row.pack(side="bottom", fill="x", padx=10, pady=(4, 4))
-        ctk.CTkButton(btn_row, text=tr("Import from GPX"), width=120, height=34, command=self._import_codes_from_file).pack(side="left", padx=4)
-        ctk.CTkButton(btn_row, text=tr("Import from List"), width=120, height=34, command=lambda: self._open_gc_list_import_dialog("bulk")).pack(side="left", padx=4)
-        ctk.CTkButton(btn_row, text=tr("Clear codes"), width=90, height=34, fg_color=theme.CARD_BORDER, text_color=theme.TEXT_PRIMARY, command=lambda: self.txt_gc_codes.delete("1.0", "end")).pack(side="left", padx=4)
+        self.btn_import_gpx = ctk.CTkButton(btn_row, text=tr("Import from GPX"), width=120, height=34, command=self._import_codes_from_file)
+        self.btn_import_gpx.pack(side="left", padx=4)
+        self.btn_import_list = ctk.CTkButton(btn_row, text=tr("Import from List"), width=120, height=34, command=lambda: self._open_gc_list_import_dialog("bulk"))
+        self.btn_import_list.pack(side="left", padx=4)
+        self.btn_import_console = ctk.CTkButton(btn_row, text=tr("Import from console"), width=120, height=34, command=self._import_codes_from_console)
+        self.btn_import_console.pack(side="left", padx=4)
+        self._import_buttons = [(b, b.cget("fg_color"), b.cget("hover_color")) for b in (
+            self.btn_import_gpx, self.btn_import_list, self.btn_import_console, self.btn_my_finds, self.btn_copy_user)]
+
 
         self.txt_gc_codes = ctk.CTkTextbox(self.frame_gc_codes_input, wrap="word")
         self.txt_gc_codes.pack(side="top", fill="both", expand=True, padx=10, pady=4)
 
         # Send drafts: the drafts come from the account, so the right half only says so
         self.frame_drafts_note = ctk.CTkFrame(self.logger_right_box, fg_color="transparent")
-        ctk.CTkLabel(
-            self.frame_drafts_note,
-            text=tr("Drafts are loaded from your Geocaching.com account."),
-            font=ctk.CTkFont(size=13), text_color=theme.TEXT_MUTED
-        ).place(relx=0.5, rely=0.45, anchor="center")
+        drafts_box = ctk.CTkFrame(self.frame_drafts_note, fg_color="transparent")
+        drafts_box.place(relx=0.5, rely=0.45, anchor="center")
+        src_row = ctk.CTkFrame(drafts_box, fg_color="transparent")
+        src_row.pack(pady=(0, 10))
+        self.lbl_drafts_source = ctk.CTkLabel(src_row, text=tr("Drafts from account:"), font=ctk.CTkFont(weight="bold"))
+        self.lbl_drafts_source.pack(side="left", padx=(0, 8))
+        self.combo_drafts_source = ctk.CTkComboBox(src_row, values=[tr("This account")], width=200, state="readonly",
+                                                   command=lambda _v: (self.var_delete_drafts.set(False), self._update_drafts_source_hint()))
+        self.combo_drafts_source.set(tr("This account"))
+        self.combo_drafts_source.pack(side="left")
+        help_button(src_row, "drafts_source").pack(side="left", padx=(8, 0))
+        self.lbl_drafts_hint = ctk.CTkLabel(drafts_box, text="", font=ctk.CTkFont(size=13), text_color=theme.TEXT_MUTED,
+                                            justify="center")
+        self.lbl_drafts_hint.pack()
+        self._fit_wrap(self.lbl_drafts_hint, margin=60)
+        # only offered while another account is the source; never saved, always off at the start
+        self.var_delete_drafts = ctk.BooleanVar(value=False)
+        self.chk_delete_drafts = ctk.CTkCheckBox(drafts_box, text=tr("Delete the drafts after logging"),
+                                                 variable=self.var_delete_drafts)
+        self._update_drafts_source_hint()
 
         # Resume banner frame (shown if an unfinished logging run is detected)
         self.frame_resume_logging = HatchedBanner(self.tab_logger)
@@ -955,7 +1040,7 @@ class UltimateApp:
         self.seg_answers.configure(state=state)
         # headings follow their controls (greyed while locked, like "Send only" does for the log fields)
         muted_or_normal = theme.TEXT_MUTED if locked else theme.TEXT_PRIMARY
-        for lbl in (self.lbl_logger_action, self.lbl_cache_types, self.lbl_coords_data, self.lbl_coords_types):
+        for lbl in (self.lbl_logger_action, self.lbl_cache_types, self.lbl_coords_data, self.lbl_coords_types, self.lbl_coords_status):
             lbl.configure(text_color=muted_or_normal)
         self._refresh_answers_label()
         self.filter_bar_logger.set_locked(locked)
@@ -966,6 +1051,9 @@ class UltimateApp:
         self.filter_bar_coords.set_locked(locked)
         self.picker_coords_accounts.set_enabled(not locked)
         self.picker_ignore_accounts.set_enabled(not locked)
+        self.combo_drafts_source.configure(state="disabled" if locked else "readonly")
+        self.lbl_drafts_source.configure(text_color=muted_or_normal)
+        self.chk_delete_drafts.configure(state=state)
         self.chk_ignore_empty_source.configure(state=state)
         if locked:
             self.lbl_coords_mode.configure(text_color=theme.TEXT_MUTED)
@@ -1061,6 +1149,11 @@ class UltimateApp:
     # --------------------------------------------------------------------------
 
     def _build_tab_settings(self):
+        top = ctk.CTkFrame(self.tab_settings, fg_color="transparent")
+        top.pack(fill="x", padx=10, pady=(8, 0))
+        ctk.CTkButton(top, text=tr("← Back"), width=90, height=30, fg_color=theme.CARD_BORDER,
+                      text_color=theme.TEXT_PRIMARY, command=lambda: self._show_settings(False)).pack(side="left")
+        ctk.CTkLabel(top, text=self.TAB_SETTINGS, font=ctk.CTkFont(size=16, weight="bold")).pack(side="left", padx=14)
         scroll = ctk.CTkScrollableFrame(self.tab_settings)
         scroll.pack(fill="both", expand=True, padx=6, pady=6)
 
@@ -1073,9 +1166,8 @@ class UltimateApp:
             try:
                 if self.root.grab_current() is not None:
                     return False
-                if hasattr(self, "tabview"):
-                    if self.tabview.get() != self.TAB_SETTINGS:
-                        return False
+                if not getattr(self, "_settings_visible", False):
+                    return False
                 w = getattr(event, "widget", None)
                 if w is not None and hasattr(self, "txt_console"):
                     console_box = getattr(self.txt_console, "_textbox", self.txt_console)
@@ -1188,14 +1280,10 @@ class UltimateApp:
         updates_content = ctk.CTkFrame(self.updates_sec, fg_color="transparent")
         updates_content.pack(fill="x", padx=12, pady=(4, 12))
 
-        # Checkbox for auto-update vs manual
+        # One box: ticked = a newer version is installed automatically at startup (before the window opens)
         self.chk_auto_update = ctk.CTkCheckBox(
-            updates_content,
-            text=tr("Check for updates automatically on startup"),
-            font=ctk.CTkFont(size=13),
-            variable=self.var_auto_update,
-            command=self._on_toggle_auto_update
-        )
+            updates_content, text=tr("Update automatically"), font=ctk.CTkFont(size=13),
+            variable=self.var_auto_update, command=self._on_update_mode_changed)
         self.chk_auto_update.pack(anchor="w", padx=4, pady=(2, 6))
 
         # Action row: Manual check button + status
@@ -2326,11 +2414,12 @@ class UltimateApp:
             self.config_mgr.save()
             all_codes = []
             total_omitted = 0
+            subtract = self.var_subtract_codes.get()
             f_cfg = self.config.filters
             for f in files:
                 items = parse_file(f)
                 orig_c = len(items)
-                if f_cfg.has_any_enabled:
+                if f_cfg.has_any_enabled and not subtract:          # subtracting ignores the type filter
                     items = [
                         it for it in items
                         if not f_cfg.is_excluded(it.cache_type)
@@ -2339,10 +2428,88 @@ class UltimateApp:
                 codes = [it.gccode for it in items if it.gccode]
                 all_codes.extend(codes)
 
-            if all_codes:
+            if subtract:
+                self._subtract_codes(all_codes, f"{len(files)} file(s)")
+            elif all_codes:
                 self.txt_gc_codes.insert("end", " ".join(all_codes) + "\n")
                 omitted_msg = f" ({total_omitted} omitted by filter)" if total_omitted else ""
                 self.log(f"Imported {len(all_codes)} GC codes from {len(files)} file(s){omitted_msg}.", "info")
+
+    def _on_subtract_codes_changed(self):
+        """Ticked: the three import buttons turn red because they now remove codes instead of adding them."""
+        on = self.var_subtract_codes.get()
+        for btn, fg, hover in self._import_buttons:
+            btn.configure(fg_color=theme.ACCENT_RED if on else fg, hover_color=theme.ACCENT_RED_HOVER if on else hover)
+
+    def _remove_codes_from_box(self, codes: List[str]) -> int:
+        """Delete the given GC codes from the code box (keeps the other codes, lines and [date] headers). Returns how many were in it."""
+        wanted = {c.upper() for c in codes}
+        removed = set()
+
+        def drop(match):
+            if match.group(0).upper() in wanted:
+                removed.add(match.group(0).upper())
+                return ""
+            return match.group(0)
+
+        lines = []
+        for line in self.txt_gc_codes.get("1.0", "end-1c").split("\n"):
+            new = re.sub(r"\bGC[A-Z0-9]+\b", drop, line, flags=re.IGNORECASE)
+            if new != line:
+                new = re.sub(r"(\s*,)+", ",", new)
+                new = re.sub(r"[ \t]{2,}", " ", new).strip(" \t,;")
+                if not new:
+                    continue                                   # the line only held removed codes
+            lines.append(new)
+        if removed:
+            self.txt_gc_codes.delete("1.0", "end")
+            body = "\n".join(lines).rstrip()
+            self.txt_gc_codes.insert("1.0", body + "\n" if body else "")
+        return len(removed)
+
+    def _subtract_codes(self, codes: List[str], source: str):
+        codes = list(dict.fromkeys(codes))
+        n = self._remove_codes_from_box(codes)
+        if n:
+            self.log(f"Removed {n} of {len(codes)} GC codes from the box (codes of {source}).", "info")
+        else:
+            self.log(f"None of the {len(codes)} GC codes of {source} is in the box, nothing removed.", "info")
+        self.var_subtract_codes.set(False)                  # one import at a time: the buttons go back to adding
+        self._on_subtract_codes_changed()
+
+    _CONSOLE_CODE = re.compile(r"\bGC(?=[A-Z0-9]*\d)[A-Z0-9]+\b")
+    _CONSOLE_PROBLEM = ("❌", "⚠️", "Failed", "failed")
+
+    def _import_codes_from_console(self):
+        """GC codes mentioned in the output console are added to the code box (e.g. to retry the ones that failed)."""
+        lines = self.txt_console.get("1.0", "end").splitlines()
+        every = list(dict.fromkeys(c for ln in lines for c in self._CONSOLE_CODE.findall(ln)))
+        problems = list(dict.fromkeys(c for ln in lines if any(m in ln for m in self._CONSOLE_PROBLEM)
+                                      for c in self._CONSOLE_CODE.findall(ln)))
+        if not every:
+            messagebox.showinfo(tr("Import from console"), tr("No GC codes found in the console."), parent=self.root)
+            return
+        chosen = every
+        if problems and len(problems) < len(every):
+            answer = messagebox.askyesnocancel(
+                tr("Import from console"),
+                tr("The console mentions {total} GC codes, {bad} of them with an error or warning.\n\n"
+                   "Yes = only those {bad}\nNo = all {total}\nCancel = import nothing", total=len(every), bad=len(problems)),
+                parent=self.root)
+            if answer is None:
+                return
+            chosen = problems if answer else every
+        elif problems:
+            chosen = problems
+        if self.var_subtract_codes.get():
+            self._subtract_codes(chosen, "the console")
+            return
+        present = set(extract_gc_codes_from_string(self.txt_gc_codes.get("1.0", "end")))
+        new = [c for c in chosen if c not in present]
+        if new:
+            self.txt_gc_codes.insert("end", " ".join(new) + "\n")
+        self.log(f"Imported {len(new)} GC codes from the console" +
+                 (f" ({len(chosen) - len(new)} already in the box)." if len(new) < len(chosen) else "."), "info")
 
     def _open_gc_list_import_dialog(self, target: str = "bulk"):
         """
@@ -2525,14 +2692,17 @@ class UltimateApp:
                     omitted = 0
 
                     if target == "bulk":
-                        # Filter by active types
-                        if f_cfg.has_any_enabled:
+                        subtract = self.var_subtract_codes.get()
+                        # Filter by active types (not when subtracting: every code of the list is removed)
+                        if f_cfg.has_any_enabled and not subtract:
                             caches = f_cfg.filter_list_items(caches)
                             omitted = total_count - len(caches)
 
                         codes = [c["referenceCode"] for c in caches if c.get("referenceCode")]
                         def apply_bulk():
-                            if codes:
+                            if subtract:
+                                self._subtract_codes(codes, f"list '{list_name}'" if list_name else f"list {ref_code}")
+                            elif codes:
                                 self.txt_gc_codes.insert("end", " ".join(codes) + "\n")
                                 list_disp = f" '{list_name}'" if list_name else f" {ref_code}"
                                 omit_str = f" ({omitted} omitted by filter)" if omitted else ""
@@ -2644,6 +2814,18 @@ class UltimateApp:
             fields = self._read_edit_fields()
             if fields is None:
                 return
+            src_acc = self._drafts_source_account()
+            delete_drafts = bool(src_acc and self.var_delete_drafts.get())
+            if src_acc and not messagebox.askyesno(
+                    tr("Send drafts"),
+                    tr("Log the drafts of {source} as {active}?\n\nThe logs are made by {active} (public, with the drafts' photos). "
+                       "The drafts themselves stay in {source}.", source=src_acc.username, active=self._active_username())
+                    if not delete_drafts else
+                    tr("Log the drafts of {source} as {active} and DELETE them from {source} afterwards?\n\n"
+                       "The logs are made by {active} (public, with the drafts' photos). A draft is deleted only after its log "
+                       "and all its photos are in.", source=src_acc.username, active=self._active_username()),
+                    parent=self.root):
+                return
             self._begin_run("Send drafts")
             self.btn_log_start.configure(state="disabled")
             self.btn_log_pause.configure(state="normal", text=PAUSE_ICON)
@@ -2659,6 +2841,17 @@ class UltimateApp:
 
             def worker_drafts():
                 try:
+                    source_client = None
+                    if src_acc:
+                        self.log(f"Logging in as {src_acc.username} to read its drafts...", "info")
+                        source_client, msg = open_account_client(src_acc, getattr(self.client, "rate_limit_handler", None))
+                        if source_client is None:
+                            self.log(f"Could not log in as '{src_acc.username}': {msg}", "error")
+                            res = {"total": 0, "success": 0, "failed": 0, "failed_items": [], "cancelled": False,
+                                   "elapsed_seconds": 0.0}
+                            self.root.after(0, self._reset_controls)
+                            self.root.after(0, lambda: self._on_operation_done("Send drafts", res))
+                            return
                     res = logger.run_send_concepts(
                         on_progress=on_progress_drafts,
                         on_log=self.log,
@@ -2670,6 +2863,9 @@ class UltimateApp:
                         keep_original_type=fields["keep_type"],
                         keep_original_date=fields["keep_date"],
                         keep_original_text=fields["keep_text"],
+                        source_client=source_client,
+                        source_name=src_acc.username if src_acc else "",
+                        delete_source_drafts=delete_drafts,
                         **answers
                     )
                     self.root.after(0, self._reset_controls)
@@ -3101,14 +3297,20 @@ class UltimateApp:
         dialog.after(150, lambda: dialog.winfo_exists() and (dialog.lift(), (entry_user or entry_start).focus_set()))
 
     def _start_user_finds_fetch(self, user: str, password: Optional[str], start_iso: str, end_iso: str, with_dates: bool = False):
-        """Background fetch of the caches `user` logged between start_iso and end_iso (inclusive) into the codes box."""
+        """Background fetch of the caches `user` logged between start_iso and end_iso (inclusive) into the codes box
+        (or, with 'Subtract imported codes' ticked when it starts, out of it)."""
+        subtract = self.var_subtract_codes.get()
+
         def worker():
             copier = UserLogCopier(self.client, self.safety)
             f_cfg = copy.deepcopy(self.config.filters)  # snapshot: toggling icons mid-run must not change this run
             codes = copier.fetch_user_logged_caches(
-                user, password, start_iso, on_log=self.log, end_date_str=end_iso, filters=f_cfg
+                user, password, start_iso, on_log=self.log, end_date_str=end_iso,
+                filters=None if subtract else f_cfg          # subtracting removes every code, whatever its type
             )
-            if codes:
+            if codes and subtract:
+                self.root.after(0, lambda: self._subtract_codes(codes, f"the logs of {user}"))
+            elif codes:
                 text = self._dated_codes_text(codes, copier.found_dates) if with_dates else None
                 self.root.after(0, lambda: self._insert_copied_codes(codes, text))
             else:
@@ -3154,6 +3356,7 @@ class UltimateApp:
 
     def _insert_copied_codes(self, codes: List[str], text: Optional[str] = None):
         """Put fetched codes into the GC codes box (`text` = the ready made list with [DD-MM-YYYY] headers)."""
+        self._show_settings(False)
         self.tabview.set(self.TAB_LOGGER)
         self.txt_gc_codes.delete("1.0", "end")
         self.txt_gc_codes.insert("1.0", text if text is not None else " ".join(codes))
@@ -3272,11 +3475,97 @@ class UltimateApp:
     # Application Auto-Updater Handlers
     # --------------------------------------------------------------------------
 
-    def _on_toggle_auto_update(self):
-        val = bool(self.var_auto_update.get())
-        if hasattr(self.config, "updates"):
-            self.config.updates.auto_check = val
+    def _on_update_mode_changed(self):
+        on = bool(self.var_auto_update.get())
+        if on:
+            self.config.updates.auto_check = True          # installing needs the check at startup
+        self.config.updates.auto_install = on
+        self.config.updates.last_auto_target = ""            # a new choice gets a fresh try
         self.config_mgr.save()
+
+    def _auto_update_on_startup(self):
+        """Update mode 'install': look for a newer release BEFORE the window opens and, when there is one, install it
+        and restart, so the program that opens is already the newest. Any problem (no network, no write permission,
+        download error) only leaves a note in the console and the app starts as it is. A version is tried once only, so
+        a failing update can never restart the app in a loop."""
+        upd = self.config.updates
+        if not (upd.auto_check and upd.auto_install) or os.environ.get("GC_AUTOLOGGER_SELFTEST"):
+            return
+        splash = ctk.CTkToplevel(self.root)
+        splash.title(tr("GC Autologger"))
+        splash.geometry("380x110")
+        splash.resizable(False, False)
+        lbl = ctk.CTkLabel(splash, text=tr("Checking for updates..."), font=ctk.CTkFont(size=14, weight="bold"))
+        lbl.pack(pady=(20, 8))
+        bar = ctk.CTkProgressBar(splash, width=300, mode="indeterminate")
+        bar.pack()
+        bar.start()
+        try:
+            splash.update_idletasks()
+            x = (splash.winfo_screenwidth() - 380) // 2
+            y = (splash.winfo_screenheight() - 110) // 3
+            splash.geometry(f"+{x}+{y}")
+        except Exception:
+            pass
+
+        def pump_until(box: dict, limit: float) -> bool:
+            end = time.time() + limit
+            while "done" not in box and time.time() < end:
+                try:
+                    splash.update()
+                except Exception:
+                    return False
+                time.sleep(0.02)
+            return "done" in box
+
+        def close():
+            try:
+                splash.destroy()
+            except Exception:
+                pass
+
+        found: dict = {}
+        def check():
+            found["info"], found["err"] = updater.check_for_updates(APP_VERSION, timeout=6)
+            found["done"] = True
+        threading.Thread(target=check, daemon=True).start()
+        info = found.get("info") if pump_until(found, 9) else None
+        if not info or not info.is_newer:
+            close()
+            if found.get("err"):
+                self._startup_notes.append((f"Automatic update: could not check for a new version ({found['err']}).", "warning"))
+            return
+        if upd.last_auto_target == info.version:
+            close()
+            self._startup_notes.append((f"Automatic update to v{info.version} was already tried and did not take effect; "
+                                        f"update it by hand in 'Config & accounts'.", "warning"))
+            return
+        upd.last_auto_target = info.version
+        self.config_mgr.save()
+
+        lbl.configure(text=tr("Installing version {version}...", version=info.version))
+        bar.stop()
+        bar.configure(mode="determinate")
+        bar.set(0)
+        state = {"pct": 0.0}
+        result: dict = {}
+        def install():
+            ok, msg = updater.perform_update(info, progress_callback=lambda pct, m: state.update(pct=pct))
+            result["ok"], result["msg"], result["done"] = ok, msg, True
+        threading.Thread(target=install, daemon=True).start()
+        end = time.time() + 600
+        while "done" not in result and time.time() < end:
+            try:
+                bar.set(max(0.0, min(1.0, state["pct"] / 100.0)))
+                splash.update()
+            except Exception:
+                break
+            time.sleep(0.03)
+        close()
+        if result.get("ok"):
+            updater.restart_application()                  # exits this process; the newest version starts
+            return
+        self._startup_notes.append((f"Automatic update to v{info.version} failed: {result.get('msg', 'no answer')}", "warning"))
 
     def _start_background_update_check(self, silent: bool = True):
         if self._is_checking_updates or self._is_installing_update:
@@ -3439,8 +3728,42 @@ class UltimateApp:
         user = getattr(self.client, "logged_in_username", "") if getattr(self, "client", None) else ""
         return user or (self.acc_combo.get() if hasattr(self, "acc_combo") else "")
 
+    def _drafts_source_account(self):
+        """The account whose drafts are sent (None = the active account's own drafts). Never saved."""
+        label = self.combo_drafts_source.get() if hasattr(self, "combo_drafts_source") else ""
+        if not label or label == tr("This account"):
+            return None
+        acc = self.config_mgr.get_account_by_username(label)
+        return acc if acc and acc.password and acc.username.lower() != self._active_username().lower() else None
+
+    def _update_drafts_source_hint(self):
+        src_acc = self._drafts_source_account()
+        if src_acc:
+            text = tr("The drafts of {source} are logged by {active}, with their photos. "
+                      "The drafts stay in {source}; nothing is deleted there.",
+                      source=src_acc.username, active=self._active_username())
+        else:
+            text = tr("Drafts are loaded from your Geocaching.com account.")
+        self.lbl_drafts_hint.configure(text=text)
+        if src_acc:
+            if not self.chk_delete_drafts.winfo_manager():
+                self.chk_delete_drafts.pack(pady=(10, 0))
+        else:
+            self.var_delete_drafts.set(False)
+            self.chk_delete_drafts.pack_forget()
+
+    def _refresh_drafts_source(self, active: str):
+        others = [a.username for a in self.config.accounts if a.password and a.username.lower() != (active or "").lower()]
+        own = tr("This account")
+        cur = self.combo_drafts_source.get()
+        self.combo_drafts_source.configure(values=[own] + others)
+        self.combo_drafts_source.set(cur if cur in others else own)
+        self._update_drafts_source_hint()
+
     def _refresh_account_pickers(self, active: Optional[str] = None):
         active = active if active is not None else self._active_username()
+        if hasattr(self, "combo_drafts_source"):
+            self._refresh_drafts_source(active)
         for name in ("picker_coords_accounts", "picker_ignore_accounts"):
             picker = getattr(self, name, None)
             if picker is not None:
@@ -4533,11 +4856,18 @@ class UltimateApp:
                 problems.append("main window is not visible (withdrawn)")
             if self.root.winfo_width() < 400 or self.root.winfo_height() < 300:
                 problems.append(f"main window has a strange size {checks['size']}")
-            tabs = (self.TAB_LOGGER, self.TAB_COORDS, self.TAB_IGNORE, self.TAB_SETTINGS)
+            tabs = (self.TAB_LOGGER, self.TAB_COORDS, self.TAB_IGNORE)
             for tab in tabs:
                 self.tabview.set(tab)
                 self.root.update()
-            checks["tabs"] = list(tabs)
+            self._show_settings(True)
+            self.root.update()
+            checks["settings_page_visible"] = bool(self.tab_settings.winfo_viewable())
+            if not checks["settings_page_visible"]:
+                problems.append("the settings page (gear) does not open")
+            self._show_settings(False)
+            self.root.update()
+            checks["tabs"] = list(tabs) + [self.TAB_SETTINGS]
             for mode in ("Create logs", "Edit logs", "Send drafts", "Delete logs"):
                 label = tr(mode)
                 self.tabview.set(self.TAB_LOGGER)

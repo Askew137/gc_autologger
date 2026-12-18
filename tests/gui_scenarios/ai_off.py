@@ -7,7 +7,7 @@ from _harness import EARTH_PAYLOAD, check, in_thread, make_app, pump, run, wait_
 def main(app):
     C, W = app.config, app.answer_window
     disk = lambda: json.load(open(app.config_mgr.config_file, encoding="utf-8"))
-    app.tabview.set(app.TAB_SETTINGS); pump(app, 0.3)
+    app._show_settings(True); pump(app, 0.3)
     check(C.ai_features and bool(app.ai_body.winfo_ismapped()), "AI settings visible while the switch is on")
 
     app.var_ai_enabled.set(False); app._on_toggle_ai_features(); pump(app, 0.3)

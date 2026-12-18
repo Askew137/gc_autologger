@@ -37,12 +37,13 @@ def main(app):
         for c in w.winfo_children():
             walk(c)
 
-    for tab in (app.TAB_LOGGER, app.TAB_COORDS, app.TAB_IGNORE, app.TAB_SETTINGS):
+    for tab in (app.TAB_LOGGER, app.TAB_COORDS, app.TAB_IGNORE):
         app.tabview.set(tab); pump(app, 0.2)
         if tab == app.TAB_LOGGER:
             for mode in ("Create logs", "Edit logs", "Send drafts", "Delete logs"):
                 app._on_logger_mode_changed(i18n.tr(mode)); pump(app, 0.2); walk(app.root)
         walk(app.root)
+    app._show_settings(True); pump(app, 0.3); walk(app.root); app._show_settings(False)
     leaked = sorted(t for t in seen if t in keys and cat.CATALOG[t] != t)
     check(len(seen) > 100, f"walked {len(seen)} distinct texts")
     check(not leaked, f"English texts shown in the {lang} UI: {leaked[:8]}")

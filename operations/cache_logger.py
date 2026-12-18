@@ -1004,6 +1004,9 @@ class CacheLogger:
         keep_original_text: bool = True,
         keep_original_type: bool = True,
         keep_original_date: bool = True,
+        source_client: Optional[GeocachingClient] = None,
+        source_name: str = "",
+        delete_source_drafts: bool = False,
     ) -> Dict[str, Any]:
         """
         Fetch all pending log drafts (concepts) from the user's account and promote them
@@ -1015,6 +1018,10 @@ class CacheLogger:
 
         A draft keeps its own type, date and text unless the keep_original_* flag is off and a value is given: the
         draft is then published and the new values are applied to the published log, exactly like Edit logs.
+
+        With source_client the drafts are those of ANOTHER account (source_name): each one is posted as a new log by
+        this logger's account - with the draft's photos - and the draft itself is left where it is, unless
+        delete_source_drafts is set: then a draft that was logged completely (all photos attached) is deleted from its account.
         """
         self.safety.reset()
         if send_answers and answer_mode == "off":
@@ -1034,8 +1041,12 @@ class CacheLogger:
         change_date = not (keep_original_date or not date_str)
         has_overrides = change_text or change_type or change_date
 
-        log("Fetching pending concepts from your Geocaching.com account...", "info")
-        ok, drafts, err_msg = self.client.get_log_drafts()
+        foreign = source_client is not None
+        if foreign:
+            log(f"Fetching the concepts of account {source_name or '?'} (they stay there, the logs are made by this account)...", "info")
+        else:
+            log("Fetching pending concepts from your Geocaching.com account...", "info")
+        ok, drafts, err_msg = (source_client or self.client).get_log_drafts()
         if not ok:
             log(f"Failed to fetch concepts: {err_msg}", "error")
             return {"total": 0, "success": 0, "failed": 0, "failed_items": [], "cancelled": False, "elapsed_seconds": 0.0}
@@ -1104,6 +1115,10 @@ class CacheLogger:
                 succ, msg = False, f"Draft not published, answer to owner not sent: {answer_error}"
             elif answers_only:
                 succ, msg = True, "answers only"
+            elif foreign:
+                succ, msg = self._log_foreign_draft(
+                    source_client, draft, prefix, log, change_type and log_type_key, change_date and date_str,
+                    log_text if change_text else None, delete_source_drafts)
             else:
                 succ, msg = self.client.promote_log_draft(ref_code)
 
@@ -1117,7 +1132,11 @@ class CacheLogger:
                 log(f"{prefix} ✅ Concept submitted as {log_type}{date_suffix}", "success")
                 if msg.startswith("Published, but"):
                     log(f"{prefix} ⚠️ {msg}", "warning")
-                if has_overrides:
+                if msg.startswith("Logged, but"):
+                    failed_count += 1
+                    failed_items.append({"gccode": gc_code, "reason": msg})
+                    log(f"{prefix} ⚠️ {msg}", "warning")
+                if has_overrides and not foreign:
                     ok_edit, edit_msg = self._edit_published_log(
                         gc_code, change_type, log_type_key, change_date, date_str, change_text, log_text)
                     if ok_edit:
@@ -1162,6 +1181,92 @@ class CacheLogger:
             log(f"Concepts submission complete! Submitted: {success_count} | Skipped: {skipped_count} | Failed: {failed_count} in {total_elapsed:.1f}s", "info")
 
         return summary
+
+    def _log_foreign_draft(
+        self,
+        source_client: GeocachingClient,
+        draft: Dict[str, Any],
+        prefix: str,
+        log: Callable[[str, str], None],
+        new_type_key: Optional[str],
+        new_date: Optional[str],
+        new_text: Optional[str],
+        delete_draft: bool = False,
+    ) -> Tuple[bool, str]:
+        """
+        Post a draft of another account as a log of this account. The type / date / text of the draft are used unless a
+        new value is given; the photos of the draft are downloaded first (nothing is posted when one cannot be read) and
+        attached to the new log. The draft itself is only deleted (delete_draft) after the log and all its photos are in.
+        Returns (success, message); a message starting with "Logged, but" means the log exists and a photo is missing.
+        """
+        ref_code = draft.get("referenceCode", "")
+        ok, detail, err = source_client.get_log_draft_detail(ref_code)
+        if not ok:
+            return False, f"Could not read the draft: {err}"
+        type_id = LOG_TYPE_MAP.get(new_type_key) if new_type_key else None
+        type_id = type_id or detail.get("logTypeId") or draft.get("logTypeId")
+        day = new_date or str(detail.get("dateLoggedGeocacheTime") or detail.get("dateLoggedUtc") or draft.get("loggedDate") or "")[:10]
+        text = new_text if new_text is not None else (detail.get("note") or detail.get("notePreview") or draft.get("note") or "")
+        gc_code = draft.get("geocacheCode", "")
+        if not (gc_code and type_id and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+            return False, "The draft is missing its cache, log type or date"
+
+        ok, photos, err = source_client.get_draft_images(ref_code)
+        if not ok:
+            return False, f"Could not read the photos of the draft: {err}"
+        files = []
+        for n, photo in enumerate(photos, 1):
+            ok, data, ctype, err = source_client.download_image(photo["url"])
+            if not ok:
+                return False, f"Could not download photo {n} of the draft: {err}"
+            files.append((photo, data, ctype))
+        if files:
+            log(f"{prefix} 📷 {len(files)} photo(s) downloaded from the draft", "info")
+
+        dry = getattr(self.client, "dry_run", False)
+        before = set() if dry else {l.get("log_code") for l in self.client.get_user_logs_for_cache(gc_code) or []}
+        ok, msg = self.client.create_log(gc_code, int(type_id), f"{day}T12:00:00.000Z", text)
+        if not ok:
+            return False, msg
+        log_code = getattr(self.client, "last_log_code", "")
+        if not log_code and not dry:
+            # The server answered without the new log's code: do not trust that. Look whether a new log is really there.
+            fresh = [l for l in self.client.get_user_logs_for_cache(gc_code) or [] if l.get("log_code") not in before]
+            if not fresh:
+                answer = getattr(self.client, "last_log_response", "")
+                return False, (f"The log was NOT created: Geocaching.com did not confirm it and no new log of this account "
+                               f"is on {gc_code} (server answer: {answer or 'none'})")
+            log_code = fresh[0].get("log_code", "")
+        if files and not log_code:
+            return True, "Logged, but the photos were not attached: the new log's code is unknown (the draft was kept)"
+        if not files:
+            return self._remove_source_draft(source_client, ref_code, delete_draft, prefix, log, msg)
+        missing = []
+        for n, (photo, data, ctype) in enumerate(files, 1):
+            ext = {"image/png": "png", "image/gif": "gif", "image/webp": "webp"}.get(ctype, "jpg")
+            ok_img, img_msg = self.client.add_log_image(log_code, data, f"photo{n}.{ext}", ctype,
+                                                        photo["name"], photo["description"])
+            if ok_img:
+                log(f"{prefix} 📷 Photo {n}/{len(files)} attached", "success")
+            else:
+                missing.append(f"photo {n}: {img_msg}")
+        if missing:
+            return True, f"Logged, but not all photos were attached ({'; '.join(missing)}); the draft was kept"
+        return self._remove_source_draft(source_client, ref_code, delete_draft, prefix, log, msg)
+
+    def _remove_source_draft(self, source_client, ref_code: str, delete_draft: bool, prefix: str,
+                             log: Callable[[str, str], None], msg: str) -> Tuple[bool, str]:
+        """Delete the draft of the other account after it was logged completely (only when asked to)."""
+        if not delete_draft:
+            return True, msg
+        if getattr(self.client, "dry_run", False):
+            log(f"{prefix} [dry run] would delete the draft {ref_code} of the other account", "info")
+            return True, msg
+        ok, dmsg = source_client.delete_log_draft(ref_code)
+        if ok:
+            log(f"{prefix} 🗑️ Draft {ref_code} deleted from the other account", "info")
+            return True, msg
+        return True, f"Logged, but the draft {ref_code} could not be deleted ({dmsg}): delete it by hand"
 
     def _edit_published_log(
         self,

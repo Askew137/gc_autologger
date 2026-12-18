@@ -132,8 +132,8 @@ CATALOG.update({
     "Select GPX/LOC file(s)...": "Vybrat soubory GPX/LOC...",
     "Upload personal notes": "Nahrát osobní poznámky",
     "Upload mode:": "Režim nahrávání:",
-    "Complete overwrite (always upload / replace on web)": "Úplné přepsání (vždy nahrát / nahradit na webu)",
-    "Only unmodified (skip caches already set on web)": "Jen neupravené (přeskočit keše, které už na webu mají souřadnice)",
+    "Complete overwrite": "Úplné přepsání",
+    "Only unmodified": "Jen neupravené",
     "No GPX file loaded yet. Choose a file or folder above.": "Zatím není načtený žádný GPX soubor. Vyberte soubor nebo složku výše.",
     "▶ Start upload": "▶ Spustit nahrávání",
     "Permanently deletes all your logs on the listed GC codes.": "Trvale smaže všechny logy u uvedených GC kódů.",
@@ -151,7 +151,9 @@ CATALOG.update({
     "▶ Start bulk logging": "▶ Spustit hromadné logování",
     "Empty source list on ignore": "Po ignorování vyprázdnit zdrojový seznam",
     "Current version: v{APP_VERSION}": "Aktuální verze: v{APP_VERSION}",
-    "Check for updates automatically on startup": "Při spuštění automaticky hledat aktualizace",
+    "Update automatically": "Aktualizovat automaticky",
+    "Checking for updates...": "Hledám aktualizace...",
+    "Installing version {version}...": "Instaluji verzi {version}...",
     "Check for updates now": "Zkontrolovat aktualizace teď",
     "Status: Not checked yet": "Stav: zatím nezkontrolováno",
     "New version available!": "Je dostupná nová verze!",
@@ -288,7 +290,8 @@ CATALOG.update({
 })
 
 CATALOG.update({
-    "Omit archived caches": "Vynechat archivované keše",
+    "Omit archived": "Vynechat archivované",
+    "Cache status:": "Stav keší:",
 })
 
 CATALOG.update({
@@ -460,6 +463,24 @@ CATALOG.update({
     "Un-ignore list": "Zrušení ignorování",
 })
 
+CATALOG.update({
+    "Delete the drafts after logging": "Po zalogování koncepty smazat",
+    "Log the drafts of {source} as {active} and DELETE them from {source} afterwards?\n\nThe logs are made by {active} (public, with the drafts' photos). A draft is deleted only after its log and all its photos are in.":
+        "Zalogovat koncepty účtu {source} jako {active} a poté je z účtu {source} SMAZAT?\n\nLogy vytvoří {active} (veřejně, s fotkami z konceptů). Koncept se smaže až po zveřejnění jeho logu a všech fotek.",
+    "Import from console": "Import z konzole",
+    "No GC codes found in the console.": "V konzoli nejsou žádné GC kódy.",
+    "The console mentions {total} GC codes, {bad} of them with an error or warning.\n\nYes = only those {bad}\nNo = all {total}\nCancel = import nothing":
+        "V konzoli je {total} GC kódů, {bad} z nich s chybou nebo varováním.\n\nAno = jen těch {bad}\nNe = všech {total}\nZrušit = nic neimportovat",
+    "Subtract imported codes": "Odečíst importované kódy",
+    "← Back": "← Zpět",
+    "Drafts from account:": "Koncepty z účtu:",
+    "This account": "Tento účet",
+    "The drafts of {source} are logged by {active}, with their photos. The drafts stay in {source}; nothing is deleted there.":
+        "Koncepty účtu {source} zaloguje {active}, včetně jejich fotek. Koncepty zůstanou v účtu {source}, nic se tam nemaže.",
+    "Log the drafts of {source} as {active}?\n\nThe logs are made by {active} (public, with the drafts' photos). The drafts themselves stay in {source}.":
+        "Zalogovat koncepty účtu {source} jako {active}?\n\nLogy vytvoří {active} (veřejně, s fotkami z konceptů). Koncepty samotné zůstanou v účtu {source}.",
+})
+
 HELP.update({
     "appearance": (
         "Vzhled a jazyk",
@@ -477,7 +498,29 @@ HELP.update({
         "Odeslat koncepty – zveřejní koncepty logů, které na vás čekají na účtu Geocaching.com. Stejně jako "
         "u úpravy logů lze každé pole nastavit, nebo nechat na „[Ponechat původní]“; ponechaná pole zůstanou "
         "přesně tak, jak jste je napsali v aplikaci Geocaching. Změněná pole se do logu zapíšou hned po jeho zveřejnění.\n\n"
-        "Smazat logy – trvale smaže vaše logy u těchto keší. Předem se zeptá na potvrzení.",
+        "Smazat logy – trvale smaže vaše logy u těchto keší. Předem se zeptá na potvrzení.\n\n"
+        "Omezení (úprava / mazání): váš log se hledá přes stránku keše. U keše jen pro prémiové členy (Premium Member Only) "
+        "účet bez prémiového členství logbook nedostane, a log je proto hlášen jako „nenalezen“, i když existuje. "
+        "Logování a odesílání konceptů funguje; takový log upravte nebo smažte na webu.",
+    ),
+    "drafts_source": (
+        "Koncepty z jiného účtu",
+        "„Tento účet“ – odešle koncepty účtu, pod kterým jste přihlášeni (běžné chování).\n\n"
+        "Jiný účet (v seznamu jsou vaše další účty s uloženým heslem) – koncepty, které čekají na TOMTO účtu, "
+        "se zveřejní jako logy účtu, pod kterým jste přihlášeni. Zkopírují se i fotky každého konceptu. "
+        "Typ, datum a text konceptu se použijí tak, jak jsou, pokud je nenastavíte v polích vlevo "
+        "(„[Ponechat původní]“ ponechá hodnotu konceptu).\n\n"
+        "Koncepty v účtu, ze kterého pocházejí, zůstanou, pokud nezaškrtnete „Po zalogování koncepty smazat“: "
+        "koncept se pak z jeho účtu smaže, ale až po zveřejnění logu a VŠECH jeho fotek (když cokoli selže, "
+        "koncept zůstane). Volby se neukládají: každé spuštění aplikace začíná na „Tento účet“ a nic není zaškrtnuto.",
+    ),
+    "subtract_codes": (
+        "Odečíst importované kódy",
+        "Normálně tlačítka importu (Import z GPX / ze seznamu / z konzole, Moje nálezy, Kopírovat uživatele) kódy do pole PŘIDÁVAJÍ (poslední dvě jeho obsah nahradí).\n\n"
+        "Dokud je toto pole zaškrtnuté, těchto pět tlačítek zčervená a kódy, které přinesou, naopak z pole ODEBÍRAJÍ - "
+        "například když chcete z pole vyřadit keše ze seznamu challenge, které nesplňujete. "
+        "Kód, který v poli není, se prostě přeskočí. Filtr typů keší se při odebírání nepoužije. "
+        "Po jednom importu se zaškrtnutí samo zruší (další import kódy zase přidává) a neukládá se.",
     ),
     "send_answers": (
         "Odeslat odpovědi",
@@ -518,7 +561,7 @@ HELP.update({
         "Nahrát data",
         "Souřadnice – nastaví „opravené souřadnice“ každé keše na Geocaching.com ze souboru GPX/LOC "
         "(např. u vyřešených mystery keší).\n\n"
-        "Osobní poznámky – nahraje poznámku uloženou v souboru GPX do osobní poznámky keše na webu.\n\nPodporované soubory: .gpx a .loc (jeden nebo více souborů, nebo celá složka).\n\nSouřadnice – opravené souřadnice se berou z waypointu „Final“ u keše (GeoGet, Full, Uni, Pocket Query, c:geo) nebo, u souboru z GSAK, ze samotné keše, když ji GSAK označí jako opravenou. Soubor .loc obsahuje jen obyčejné souřadnice keše.\n\nPoznámky se čtou z:\n• GPX z GSAK – log „GSAK“ s poznámkou nebo pole poznámky GSAK\n• GPX z c:geo – osobní poznámka\n• export z GSAK pro Garmin – krátký popis (opravené souřadnice jen tehdy, když export obsahuje i waypointy Final)\n• exporty GeoGet / Full / Uni – komentář waypointu Final\n• Pocket Query z Groundspeaku – jen komentář waypointu Final (Pocket Query vaši osobní poznámku neobsahuje)\n\nŽádnou poznámku nemají: soubory .loc a GPX bez čehokoli z výše uvedeného. Keše označené v souboru jako archivované lze vynechat zaškrtnutím „Vynechat archivované keše“.",
+        "Osobní poznámky – nahraje poznámku uloženou v souboru GPX do osobní poznámky keše na webu.\n\nPodporované soubory: .gpx a .loc (jeden nebo více souborů, nebo celá složka).\n\nSouřadnice – opravené souřadnice se berou z waypointu „Final“ u keše (GeoGet, Full, Uni, Pocket Query, c:geo) nebo, u souboru z GSAK, ze samotné keše, když ji GSAK označí jako opravenou. Soubor .loc obsahuje jen obyčejné souřadnice keše.\n\nPoznámky se čtou z:\n• GPX z GSAK – log „GSAK“ s poznámkou nebo pole poznámky GSAK\n• GPX z c:geo – osobní poznámka\n• export z GSAK pro Garmin – krátký popis (opravené souřadnice jen tehdy, když export obsahuje i waypointy Final)\n• exporty GeoGet / Full / Uni – komentář waypointu Final\n• Pocket Query z Groundspeaku – jen komentář waypointu Final (Pocket Query vaši osobní poznámku neobsahuje)\n\nŽádnou poznámku nemají: soubory .loc a GPX bez čehokoli z výše uvedeného. Keše označené v souboru jako archivované lze vynechat zaškrtnutím „Vynechat archivované“ (Stav keší).",
     ),
     "coords_mode": (
         "Režim nahrávání",
@@ -594,8 +637,12 @@ HELP.update({
     ),
     "updates": (
         "Aktualizace aplikace",
-        "Zkontroluje na GitHubu, zda je dostupné novější vydání GC Autologgeru. Nic se nenainstaluje bez vašeho "
-        "kliknutí.\n\n"
+        "Zkontroluje na GitHubu, zda je dostupné novější vydání GC Autologgeru.\n\n"
+        "Aktualizovat automaticky – ještě před otevřením okna aplikace zjistí, zda existuje novější vydání, "
+        "a pokud ano, nainstaluje je a restartuje se, takže vždy pracujete v nejnovější verzi (start je pak o pár sekund delší). "
+        "Když aktualizace nejde provést (bez sítě, bez práva zápisu), aplikace se prostě spustí tak, jak je; "
+        "každá verze se zkouší jen jednou.\n"
+        "Nezaškrtnuto – novější verze se jen objeví na této stránce a v konzoli a nainstalujete ji tlačítkem.\n\n"
         "Windows .exe – nový exe se stáhne, zkontroluje (velikost a, pokud ho vydání publikuje, i kontrolní "
         "součet SHA-256) a po stisknutí Restartovat se vymění. Předchozí exe zůstane jako záloha pro případ, že "
         "výměna selže.\n\n"

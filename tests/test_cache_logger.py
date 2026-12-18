@@ -108,3 +108,123 @@ def test_answer_requests_carry_a_counter_for_the_answer_window():
         on_log=lambda m, l: None, send_answers=True, answer_templates=[AnswerTemplate(name="t", text="[...]")], on_ask_answer=ask)
     assert [p["answer_number"] for p in payloads] == [1]
     assert payloads[0]["answers_total"] == 1          # one of the two drafts is an EarthCache
+
+
+# ------------------------------------------------------------------ drafts of ANOTHER account
+class SourceClient:
+    """The account that owns the drafts: only read (never deleted, never promoted)."""
+    def __init__(self, photos=2, photo_fail=False):
+        self.photos = [{"url": f"https://img/{i}.jpg", "name": f"n{i}", "description": f"d{i}"} for i in range(photos)]
+        self.photo_fail, self.calls = photo_fail, []
+
+    def get_log_drafts(self):
+        return True, [{"referenceCode": "LDX", "geocacheCode": "GCT1", "geocacheTypeId": 2, "geocacheTypeName": "Traditional",
+                       "note": "pre", "loggedDate": "2026-12-18", "logType": "Found it"}], ""
+
+    def get_log_draft_detail(self, ref):
+        self.calls.append(("detail", ref))
+        return True, {"note": "full text of the draft", "logTypeId": 2, "dateLoggedGeocacheTime": "2026-12-18T23:21:25.363"}, "ok"
+
+    def get_draft_images(self, ref): return True, list(self.photos), ""
+    def download_image(self, url):
+        if self.photo_fail:
+            return False, b"", "", "HTTP 500"
+        return True, b"IMG" + url.encode(), "image/jpeg", "ok"
+    def promote_log_draft(self, ref): raise AssertionError("a foreign draft must never be promoted / removed")
+
+
+class LoggerClient(DraftsClient):
+    def __init__(self, upload_ok=True, code="GL123", appears=True):
+        super().__init__()
+        self.created, self.images, self.last_log_code, self.upload_ok = [], [], "", upload_ok
+        self.code, self.appears, self.last_log_response = code, appears, "[{}]"
+
+    def get_user_logs_for_cache(self, gc):
+        return [{"log_code": "GLOLD"}] + ([{"log_code": "GLNEW"}] if self.created and self.appears else [])
+
+    def create_log(self, gc, type_id, date_iso, text, use_favorite_point=False):
+        self.created.append((gc, type_id, date_iso, text))
+        self.last_log_code = self.code
+        return True, "Logged successfully"
+
+    def add_log_image(self, log_code, data, filename="p.jpg", content_type="image/jpeg", name="", description=""):
+        self.images.append((log_code, data, filename, name, description))
+        return (True, "ok") if self.upload_ok else (False, "HTTP 500")
+
+
+def run_foreign(logger, source, **kw):
+    return CacheLogger(logger, fast_safety()).run_send_concepts(
+        on_log=lambda m, l: None, source_client=source, source_name="owner", **kw)
+
+
+def test_foreign_draft_is_logged_by_the_other_account_with_its_photos():
+    src, me = SourceClient(photos=2), LoggerClient()
+    r = run_foreign(me, src)
+    assert r["success"] == 1 and r["failed"] == 0
+    assert me.created == [("GCT1", 2, "2026-12-18T12:00:00.000Z", "full text of the draft")]    # type / date / text of the draft
+    assert [i[0] for i in me.images] == ["GL123", "GL123"] and [i[3:] for i in me.images] == [("n0", "d0"), ("n1", "d1")]
+    assert me.promoted == []                                          # nothing is promoted in the logging account
+
+
+def test_foreign_draft_with_new_text_and_date():
+    src, me = SourceClient(photos=1), LoggerClient()
+    r = run_foreign(me, src, log_text="TFTC :)", keep_original_text=False, date_str="2026-12-01", keep_original_date=False)
+    assert r["success"] == 1
+    assert me.created == [("GCT1", 2, "2026-12-01T12:00:00.000Z", "TFTC :)")] and len(me.images) == 1
+
+
+def test_foreign_draft_nothing_is_logged_when_a_photo_cannot_be_downloaded():
+    src, me = SourceClient(photos=1, photo_fail=True), LoggerClient()
+    r = run_foreign(me, src)
+    assert r["success"] == 0 and r["failed"] == 1 and me.created == []
+
+
+def test_foreign_draft_reports_a_photo_that_could_not_be_attached():
+    src, me = SourceClient(photos=1), LoggerClient(upload_ok=False)
+    r = run_foreign(me, src)
+    assert len(me.created) == 1 and r["failed"] == 1 and "photo 1" in r["failed_items"][0]["reason"]
+
+
+def test_foreign_draft_without_photos():
+    src, me = SourceClient(photos=0), LoggerClient()
+    r = run_foreign(me, src)
+    assert r["success"] == 1 and r["failed"] == 0 and me.images == []
+
+
+def test_foreign_draft_is_deleted_only_after_everything_was_posted():
+    class Src(SourceClient):
+        deleted = []
+        def delete_log_draft(self, ref): self.deleted.append(ref); return True, "ok"
+    src, me = Src(photos=1), LoggerClient()
+    r = run_foreign(me, src, delete_source_drafts=True)
+    assert r["success"] == 1 and r["failed"] == 0 and Src.deleted == ["LDX"]
+    Src.deleted = []
+    run_foreign(LoggerClient(), Src(photos=1), delete_source_drafts=False)
+    assert Src.deleted == []                                          # off by default
+    src, me = Src(photos=1), LoggerClient(upload_ok=False)
+    r = run_foreign(me, src, delete_source_drafts=True)
+    assert r["failed"] == 1 and Src.deleted == []                     # a photo is missing -> the draft is kept
+
+
+def test_foreign_draft_delete_failure_is_reported():
+    class Src(SourceClient):
+        def delete_log_draft(self, ref): return False, "HTTP 500"
+    r = run_foreign(LoggerClient(), Src(photos=0), delete_source_drafts=True)
+    assert r["failed"] == 1 and "could not be deleted" in r["failed_items"][0]["reason"]
+
+
+def test_foreign_draft_is_never_deleted_in_a_dry_run():
+    class Src(SourceClient):
+        def delete_log_draft(self, ref): raise AssertionError("dry run must not delete a draft")
+    me = LoggerClient()
+    me.dry_run = True
+    r = run_foreign(me, Src(photos=1), delete_source_drafts=True)
+    assert r["success"] == 1 and r["failed"] == 0
+
+
+def test_foreign_draft_server_answer_without_a_log_code_is_checked_against_the_logbook():
+    r = run_foreign(LoggerClient(code="", appears=False), SourceClient(photos=1))
+    assert r["success"] == 0 and r["failed"] == 1 and "NOT created" in r["failed_items"][0]["reason"]
+    me = LoggerClient(code="", appears=True)                      # created after all: the code is found in the logbook
+    r = run_foreign(me, SourceClient(photos=1))
+    assert r["success"] == 1 and me.images[0][0] == "GLNEW"

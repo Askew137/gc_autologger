@@ -18,7 +18,7 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
   1. **Complete Overwrite**: Updates coordinates for all caches in your GPX/LOC file.
   2. **Only Unmodified**: Automatically checks Geocaching.com and only updates caches that don't already have corrected coordinates.
 * **Smart GPX Parser**: Reads standard waypoints (`<wpt>`), c:geo exports, GSAK tags (`LatBeforeCorrect`), GeoGet, and child final waypoints (`FN...`, `FZ...`). Supports exports from GSAK, GeoGet, Cachly, Garmin, Geodeep, UNI, and FULL GPX.
-* **Omit archived caches**: a checkbox under the cache types. GPX files from GSAK / Groundspeak say for every cache whether it is archived (`archived="True"`); with the box ticked those caches are dropped from the list before anything is counted or sent (CLI: `coords --skip-archived`). Disabled (temporarily unavailable) caches are not affected. Files without that information (e.g. `.loc`) are uploaded as they are.
+* **Cache status – Omit archived**: a checkbox under the cache types. GPX files from GSAK / Groundspeak say for every cache whether it is archived (`archived="True"`); with the box ticked those caches are dropped from the list before anything is counted or sent (CLI: `coords --skip-archived`). Disabled (temporarily unavailable) caches are not affected. Files without that information (e.g. `.loc`) are uploaded as they are.
 * **Stop & resume**: coordinate uploads, bulk logging, ignore and un-ignore runs can be stopped (or interrupted by closing the app or a crash) and continued later. The run is saved - with its caches, settings and, per account, what is done - and the tab offers **Resume / Discard**. One unfinished run of each kind can wait at the same time; starting a new run of a kind that has one asks what to do with it.
 
 ### 📝 Bulk Logging Engine
@@ -29,6 +29,7 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
   * *Write note*
   * *Needs maintenance*
   * *Needs archive* (with confirmation safeguard)
+* **Limitation – Edit logs / Delete logs**: your own log is found through the cache page. For a *Premium Member Only* cache an account without premium membership sees no logbook there, so these two actions report "No existing log found" even though the log exists (creating logs works). Delete such a log on the website, or use a premium account.
 * **Log Templates & Date Steppers**: Manage predefined log templates with card-based UI. Enter dates in `DD-MM-YYYY` with `▼` / `▲` daily stepper buttons and `Today` quick-set.
 
 ### 🛡️ Anti-Detection & Safety Engine
@@ -56,7 +57,8 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
 
 ### 💻 Modern GUI + Terminal CLI
 * **CustomTkinter Dark Theme**: Responsive interface inspired by Spotify and Discord.
-* **Interactive Config & Accounts Editor**: Add, edit, remove accounts and adjust safety sliders directly from the GUI.
+* **Interactive Config & Accounts Editor** (gear in the top right corner): Add, edit, remove accounts and adjust safety sliders directly from the GUI.
+* **Updates**: tick "Update automatically" in the Config page and a newer version is installed at startup (before the window opens, then the app restarts in the newest version); otherwise it is only announced and you update with the button.
 * **Live Progress & Console**: Displays percentage progress, real-time ETA countdown, and color-coded logs.
 * **CLI Mode**: Full terminal interface available via `./start.sh --cli`.
 * **Scriptable commands**: every operation also runs without a window, see [Command line](#-command-line-no-window) below.

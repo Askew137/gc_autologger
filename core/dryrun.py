@@ -33,7 +33,7 @@ READ_METHODS = frozenset({
     "is_virtual_cache", "is_earth_cache", "is_event_cache", "is_webcam_cache", "is_cache_filtered",
     "get_user_logs_for_date", "get_ignored_cache_codes",
     "extract_list_reference_code", "get_user_lists", "get_list_geocaches", "get_ignore_list_ref",
-    "get_log_drafts", "get_cache_page_data", "get_message_center_token",
+    "get_log_drafts", "get_log_draft_detail", "get_draft_images", "download_image", "get_cache_page_data", "get_message_center_token",
 })
 
 # Public methods that change something on geocaching.com -> stubbed
@@ -41,7 +41,7 @@ WRITE_METHODS = frozenset({
     "upload_coordinates", "upload_personal_note",
     "create_log", "update_log", "delete_log",
     "ignore_cache", "unignore_cache", "remove_cache_from_list",
-    "promote_log_draft",
+    "promote_log_draft", "delete_log_draft", "add_log_image",
     "get_or_create_conversation", "send_message_center_message",
 })
 
@@ -91,6 +91,7 @@ class DryRunClient(GeocachingClient):
 
     def create_log(self, gc_code, log_type_id, date_iso, text, use_favorite_point=False) -> Tuple[bool, str]:
         self._note(f"create log on {gc_code}: type {log_type_id}, {str(date_iso)[:10]}, {len(text or '')} chars")
+        self.last_log_code = "GLDRYRUN"
         if log_type_id == 2:
             self._remember_found(gc_code, date_iso)      # same in-memory bookkeeping as the real call
         return True, "dry run"
@@ -117,6 +118,14 @@ class DryRunClient(GeocachingClient):
 
     def promote_log_draft(self, reference_code: str) -> Tuple[bool, str]:
         self._note(f"publish draft {reference_code}")
+        return True, "dry run"
+
+    def delete_log_draft(self, reference_code: str) -> Tuple[bool, str]:
+        self._note(f"delete draft {reference_code}")
+        return True, "dry run"
+
+    def add_log_image(self, log_code, data, filename="photo.jpg", content_type="image/jpeg", name="", description="") -> Tuple[bool, str]:
+        self._note(f"attach a photo ({len(data)} bytes) to log {log_code}")
         return True, "dry run"
 
     def get_or_create_conversation(self, recipient_guid: str) -> Optional[str]:

@@ -239,6 +239,8 @@ class GeocachingClient:
         self.last_token_problem = ""      # why the last attempt to get the token failed (for the log)
         self.oauth_bearer_token = None
         self.csrf_token = None
+        self.last_log_code = ""          # reference code (GL...) of the log the last create_log made
+        self.last_log_response = ""      # start of the server's answer to it (to explain an unconfirmed log)
         self._message_center_token = None
         self._session_ok_until = 0.0
         self.logged_in_username = None
@@ -724,6 +726,8 @@ class GeocachingClient:
         Post a new log entry via tRPC batch endpoint.
         Replicates c:geo GCLogAPI.java:createLog.
         """
+        self.last_log_code = ""
+        self.last_log_response = ""
         bearer = self.get_oauth_bearer_token()
         csrf = self.get_csrf_token()
 
@@ -760,6 +764,7 @@ class GeocachingClient:
             resp = self.session.post(url, headers=headers, json=body, timeout=15)
             if resp.status_code in [200, 201]:
                 data = resp.json()
+                self.last_log_response = resp.text[:300]
                 if isinstance(data, list) and len(data) > 0:
                     item = data[0]
                     if "error" in item:
@@ -767,6 +772,7 @@ class GeocachingClient:
                         return False, f"API error: {err_msg}"
                     result = item.get("result", {}).get("data", {})
                     log_code = result.get("logReferenceCode", "")
+                    self.last_log_code = log_code
                     if log_type_id == 2:
                         self._remember_found(gc_code, date_iso)
                     return True, f"Logged successfully ({log_code})"
@@ -785,6 +791,7 @@ class GeocachingClient:
                     if resp2.status_code in [200, 201]:
                         data2 = resp2.json()
                         if isinstance(data2, list) and len(data2) > 0 and "error" not in data2[0]:
+                            self.last_log_code = (data2[0].get("result", {}).get("data", {}) or {}).get("logReferenceCode", "")
                             if log_type_id == 2:
                                 self._remember_found(gc_code, date_iso)
                             return True, "Logged successfully after re-auth"
@@ -1703,7 +1710,8 @@ class GeocachingClient:
                             "note": note,
                             "geocacheTypeId": cache_type_id,
                             "geocacheTypeName": cache_type_name,
-                            "useFavoritePoint": it.get("useFavoritePoint", False)
+                            "useFavoritePoint": it.get("useFavoritePoint", False),
+                            "imageCount": it.get("imageCount"),
                         })
 
                 skip += len(items)
@@ -1713,6 +1721,45 @@ class GeocachingClient:
             return True, all_drafts, f"Found {len(all_drafts)} draft(s)"
         except Exception as e:
             return False, all_drafts, f"Error fetching drafts: {e}"
+
+    def get_log_draft_detail(self, reference_code: str) -> Tuple[bool, Dict[str, Any], str]:
+        """One draft with its full text (the list only carries a preview). Returns (success, raw draft json, message)."""
+        if not self.ensure_valid_session():
+            return False, {}, "Session is invalid. Please log in first."
+        headers = {"Accept": "application/json", "User-Agent": self.DEFAULT_USER_AGENT,
+                   "Referer": f"{self.BASE_URL}/account/drafts"}
+        bearer = self.get_oauth_bearer_token()
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        try:
+            resp = self.session.get(f"{self.BASE_URL}/api/proxy/web/v1/logdrafts/{reference_code.strip()}",
+                                    headers=headers, timeout=15)
+            if resp.status_code != 200:
+                return False, {}, f"HTTP {resp.status_code}: {resp.text[:100]}"
+            return True, resp.json(), "ok"
+        except Exception as e:
+            return False, {}, f"Error reading the draft {reference_code}: {e}"
+
+    def delete_log_draft(self, reference_code: str) -> Tuple[bool, str]:
+        """Delete a log draft of the authenticated account. Returns (success, message)."""
+        if not self.ensure_valid_session():
+            return False, "Session is invalid. Please log in first."
+        headers = {"Accept": "application/json", "User-Agent": self.DEFAULT_USER_AGENT,
+                   "Referer": f"{self.BASE_URL}/account/drafts"}
+        bearer = self.get_oauth_bearer_token()
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        csrf = self.get_csrf_token()
+        if csrf:
+            headers["X-Csrf-Token"] = csrf
+        try:
+            resp = self.session.delete(f"{self.BASE_URL}/api/proxy/web/v1/logdrafts/{reference_code.strip()}",
+                                       headers=headers, timeout=15)
+            if resp.status_code in (200, 202, 204):
+                return True, f"Draft {reference_code} deleted"
+            return False, f"HTTP {resp.status_code}: {resp.text[:100]}"
+        except Exception as e:
+            return False, f"Error deleting the draft {reference_code}: {e}"
 
     def promote_log_draft(self, reference_code: str) -> Tuple[bool, str]:
         """
@@ -1789,6 +1836,93 @@ class GeocachingClient:
             note = str(e)
         return True, (f"Published, but the draft {reference_code} could not be removed ({note}): delete it by hand, "
                       f"otherwise it would be published twice")
+
+    # --------------------------------------------------------------------------
+    # Photos of a draft / of a log (copying a draft of another account)
+    # --------------------------------------------------------------------------
+
+    def get_draft_images(self, reference_code: str) -> Tuple[bool, List[Dict[str, str]], str]:
+        """Photos attached to a log draft: [{"url", "name", "description"}]. Returns (success, photos, message)."""
+        if not self.ensure_valid_session():
+            return False, [], "Session is invalid. Please log in first."
+        headers = {"Accept": "application/json", "User-Agent": self.DEFAULT_USER_AGENT,
+                   "Referer": f"{self.BASE_URL}/account/drafts"}
+        bearer = self.get_oauth_bearer_token()
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        photos: List[Dict[str, str]] = []
+        skip, take = 0, 50
+        try:
+            while True:
+                url = f"{self.BASE_URL}/api/proxy/web/v1/logdrafts/{reference_code.strip()}/images?skip={skip}&take={take}"
+                resp = self.session.get(url, headers=headers, timeout=15)
+                if resp.status_code != 200:
+                    return False, photos, f"HTTP {resp.status_code}: {resp.text[:100]}"
+                data = resp.json()
+                items = data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                total = data.get("total", len(items)) if isinstance(data, dict) else len(items)
+                for it in items or []:
+                    link = ""
+                    for key in ("url", "imageUrl", "largeUrl", "mediumUrl", "uri", "src"):
+                        if isinstance(it.get(key), str) and it[key].startswith("http"):
+                            link = it[key]
+                            break
+                    if not link and it.get("guid"):
+                        link = f"https://img.geocaching.com/{it['guid']}.jpg"
+                    if not link:
+                        return False, photos, f"A photo of the draft has no address: {str(it)[:120]}"
+                    photos.append({"url": link, "name": str(it.get("name") or it.get("title") or ""),
+                                   "description": str(it.get("description") or it.get("caption") or "")})
+                skip += len(items or [])
+                if not items or skip >= total:
+                    break
+            return True, photos, f"{len(photos)} photo(s)"
+        except Exception as e:
+            return False, photos, f"Error reading the photos of the draft: {e}"
+
+    def download_image(self, url: str) -> Tuple[bool, bytes, str, str]:
+        """Download a photo. Returns (success, bytes, content_type, message)."""
+        try:
+            resp = self.session.get(url, headers={"User-Agent": self.DEFAULT_USER_AGENT}, timeout=30)
+            if resp.status_code != 200 or not resp.content:
+                return False, b"", "", f"HTTP {resp.status_code} for {url}"
+            ctype = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip() or "image/jpeg"
+            return True, resp.content, ctype, "ok"
+        except Exception as e:
+            return False, b"", "", f"Error downloading {url}: {e}"
+
+    def add_log_image(self, log_code: str, data: bytes, filename: str = "photo.jpg",
+                      content_type: str = "image/jpeg", name: str = "", description: str = "") -> Tuple[bool, str]:
+        """
+        Attach a photo to one of the user's logs (c:geo GCLogAPI.addLogImage):
+        POST multipart to /api/live/v1/logs/{GL...}/images, then PUT name + description to /api/live/v1/images/{GL}/{guid}/replace.
+        """
+        csrf = self.get_csrf_token()
+        if not csrf:
+            return False, "Failed to retrieve CSRF token."
+        headers = {"CSRF-Token": csrf, "User-Agent": self.DEFAULT_USER_AGENT,
+                   "Referer": f"{self.BASE_URL}/live/log/{log_code}"}
+        bearer = self.get_oauth_bearer_token()
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        try:
+            resp = self.session.post(f"{self.BASE_URL}/api/live/v1/logs/{log_code}/images", headers=headers,
+                                     files={"image": (filename, data, content_type)}, timeout=60)
+            if resp.status_code not in (200, 201):
+                return False, f"HTTP {resp.status_code}: {resp.text[:120]}"
+            info = resp.json()
+            guid = info.get("guid")
+            if not guid or not info.get("url"):
+                return False, f"Unexpected answer to the photo upload: {resp.text[:120]}"
+            if name or description:
+                fields = {k: v for k, v in (("name", name), ("description", description)) if v}
+                put = self.session.put(f"{self.BASE_URL}/api/live/v1/images/{log_code}/{guid}/replace",
+                                       headers=headers, data=fields, timeout=30)
+                if put.status_code not in (200, 201, 204):
+                    return True, f"Photo uploaded, but its title / description were not saved (HTTP {put.status_code})"
+            return True, "Photo uploaded"
+        except Exception as e:
+            return False, f"Error uploading the photo: {e}"
 
     # --------------------------------------------------------------------------
     # Message Center & Cache Page Information

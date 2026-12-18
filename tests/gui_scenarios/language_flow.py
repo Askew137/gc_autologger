@@ -26,7 +26,7 @@ def main(app):
     app.ai_default_source_combo.set(tr("Blank")); app._on_default_source_changed(tr("Blank"))
     check(C.default_answer_source == "blank", "default answer source Blank")
 
-    app.tabview.set(app.TAB_SETTINGS); pump(app, 0.2)
+    app._show_settings(True); pump(app, 0.2)
     other = {"cs": "Deutsch", "de": "English", "en": "Čeština"}[lang]
     code = {"Deutsch": "de", "English": "en", "Čeština": "cs"}[other]
     app.combo_language.set(other); app._on_appearance_changed(); pump(app, 0.2)

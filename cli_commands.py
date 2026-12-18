@@ -9,6 +9,7 @@ Non-interactive command line for GC Autologger: every operation of the GUI as a 
     python main.py ignore  --codes GC1ABC --dry-run
     python main.py drafts  --list                                                   # show the drafts
     python main.py drafts  --publish --answers log --answer-source note --dry-run
+    python main.py drafts  --publish --from-account askew137 --account Smoula_Sprymar --text "TFTC :)"   # copy a draft to another account
     python main.py coords  --file waypoints.gpx --mode unmodified --dry-run
     python main.py lists   [--show NAME_OR_CODE]
     python main.py diagnose [--online]
@@ -171,6 +172,10 @@ def build_parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--list", dest="show", action="store_true", help="only show the drafts")
     mode.add_argument("--publish", action="store_true", help="publish all drafts")
+    p.add_argument("--from-account", metavar="NAME", help="use the drafts of ANOTHER account of config.json: they are "
+                   "posted as logs of --account (photos included); the drafts stay where they are")
+    p.add_argument("--delete-drafts", action="store_true", help="with --from-account: delete each draft from its account "
+                   "after it was logged completely (all photos attached)")
     p.add_argument("--type", help="change the type while publishing")
     p.add_argument("--date", help="change the date while publishing")
     p.add_argument("--text", help="change the text while publishing")
@@ -557,8 +562,23 @@ def cmd_unignore(args, out: Out) -> int:
 
 def cmd_drafts(args, out: Out) -> int:
     sess = open_session(args, out)
+    source_client, source_name = None, ""
+    if args.delete_drafts and not args.from_account:
+        raise UsageError("--delete-drafts needs --from-account")
+    if args.from_account:
+        acc = sess.config_mgr.get_account_by_username(args.from_account)
+        if not acc:
+            raise UsageError(f"No account named {args.from_account!r} in config.json")
+        if sess.account and acc.username.lower() == sess.account.username.lower():
+            raise UsageError("--from-account is the same account as the one that logs: leave it out")
+        from operations.multi_account import open_account_client
+        source_client, msg = open_account_client(acc, sess.client.rate_limit_handler)
+        if source_client is None:
+            raise LoginFailed(f"Login failed for {acc.username}: {msg}")
+        source_name = acc.username
+        out.log(f"Drafts of {source_name} will be posted as logs of {sess.account.username if sess.account else '?'}")
     if args.show:
-        ok, drafts, err = sess.client.get_log_drafts()
+        ok, drafts, err = (source_client or sess.client).get_log_drafts()
         if not ok:
             out.log(f"Could not load the drafts: {err}", "error")
             return EXIT_FAILED
@@ -573,12 +593,13 @@ def cmd_drafts(args, out: Out) -> int:
     answers = answer_options(args, sess, out)
     if args.answers == "only":
         log_type = date = text = None
-    confirm(args, out, "Publish ALL your log drafts" + (f" and send answers ({args.answers})" if args.answers != "off" else ""))
+    confirm(args, out, (f"Post ALL drafts of {source_name} as logs of this account" if source_client else "Publish ALL your log drafts") + (f" and send answers ({args.answers})" if args.answers != "off" else ""))
     from operations.cache_logger import CacheLogger
     res = CacheLogger(sess.client, sess.safety).run_send_concepts(
         on_log=out.log, filters=build_filters(args, sess.config), log_type_key=log_type, date_str=date, log_text=text,
         keep_original_type=log_type is None, keep_original_date=date is None, keep_original_text=text is None,
-        ai_config=sess.config.ai, **answers)
+        ai_config=sess.config.ai, source_client=source_client, source_name=source_name,
+        delete_source_drafts=bool(source_client and args.delete_drafts), **answers)
     return _summary(out, "drafts", res, args.dry_run)
 
 

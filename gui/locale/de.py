@@ -132,8 +132,8 @@ CATALOG.update({
     "Select GPX/LOC file(s)...": "GPX/LOC-Dateien auswählen...",
     "Upload personal notes": "Persönliche Notizen hochladen",
     "Upload mode:": "Upload-Modus:",
-    "Complete overwrite (always upload / replace on web)": "Komplett überschreiben (immer hochladen / im Web ersetzen)",
-    "Only unmodified (skip caches already set on web)": "Nur unveränderte (Caches überspringen, die im Web schon Koordinaten haben)",
+    "Complete overwrite": "Komplett überschreiben",
+    "Only unmodified": "Nur unveränderte",
     "No GPX file loaded yet. Choose a file or folder above.": "Noch keine GPX-Datei geladen. Wähle oben eine Datei oder einen Ordner.",
     "▶ Start upload": "▶ Upload starten",
     "Permanently deletes all your logs on the listed GC codes.": "Löscht alle deine Logs bei den aufgeführten GC-Codes dauerhaft.",
@@ -151,7 +151,9 @@ CATALOG.update({
     "▶ Start bulk logging": "▶ Massen-Loggen starten",
     "Empty source list on ignore": "Quellliste beim Ignorieren leeren",
     "Current version: v{APP_VERSION}": "Aktuelle Version: v{APP_VERSION}",
-    "Check for updates automatically on startup": "Beim Start automatisch nach Updates suchen",
+    "Update automatically": "Automatisch aktualisieren",
+    "Checking for updates...": "Suche nach Updates...",
+    "Installing version {version}...": "Version {version} wird installiert...",
     "Check for updates now": "Jetzt nach Updates suchen",
     "Status: Not checked yet": "Status: Noch nicht geprüft",
     "New version available!": "Neue Version verfügbar!",
@@ -288,7 +290,8 @@ CATALOG.update({
 })
 
 CATALOG.update({
-    "Omit archived caches": "Archivierte Caches auslassen",
+    "Omit archived": "Archivierte auslassen",
+    "Cache status:": "Cache-Status:",
 })
 
 CATALOG.update({
@@ -460,6 +463,24 @@ CATALOG.update({
     "Un-ignore list": "Ignorieren aufheben",
 })
 
+CATALOG.update({
+    "Delete the drafts after logging": "Entwürfe nach dem Loggen löschen",
+    "Log the drafts of {source} as {active} and DELETE them from {source} afterwards?\n\nThe logs are made by {active} (public, with the drafts' photos). A draft is deleted only after its log and all its photos are in.":
+        "Die Entwürfe von {source} als {active} loggen und danach aus {source} LÖSCHEN?\n\nDie Logs erstellt {active} (öffentlich, mit den Fotos der Entwürfe). Ein Entwurf wird erst gelöscht, nachdem sein Log und alle Fotos gepostet sind.",
+    "Import from console": "Aus Konsole importieren",
+    "No GC codes found in the console.": "In der Konsole wurden keine GC-Codes gefunden.",
+    "The console mentions {total} GC codes, {bad} of them with an error or warning.\n\nYes = only those {bad}\nNo = all {total}\nCancel = import nothing":
+        "Die Konsole nennt {total} GC-Codes, {bad} davon mit Fehler oder Warnung.\n\nJa = nur diese {bad}\nNein = alle {total}\nAbbrechen = nichts importieren",
+    "Subtract imported codes": "Importierte Codes abziehen",
+    "← Back": "← Zurück",
+    "Drafts from account:": "Entwürfe aus Konto:",
+    "This account": "Dieses Konto",
+    "The drafts of {source} are logged by {active}, with their photos. The drafts stay in {source}; nothing is deleted there.":
+        "Die Entwürfe von {source} werden von {active} geloggt, samt Fotos. Die Entwürfe bleiben in {source}; dort wird nichts gelöscht.",
+    "Log the drafts of {source} as {active}?\n\nThe logs are made by {active} (public, with the drafts' photos). The drafts themselves stay in {source}.":
+        "Die Entwürfe von {source} als {active} loggen?\n\nDie Logs erstellt {active} (öffentlich, mit den Fotos der Entwürfe). Die Entwürfe selbst bleiben in {source}.",
+})
+
 HELP.update({
     "appearance": (
         "Darstellung & Sprache",
@@ -479,7 +500,31 @@ HELP.update({
         "„Logs bearbeiten“ kann jedes Feld gesetzt oder auf „[Original beibehalten]“ gelassen werden; beibehaltene "
         "Felder bleiben genau so, wie du sie in der Geocaching-App geschrieben hast. Geänderte Felder werden direkt "
         "nach der Veröffentlichung auf den Log angewendet.\n\n"
-        "Logs löschen – löscht deine Logs bei diesen Caches dauerhaft. Es wird vorher um Bestätigung gebeten.",
+        "Logs löschen – löscht deine Logs bei diesen Caches dauerhaft. Es wird vorher um Bestätigung gebeten.\n\n"
+        "Einschränkung (Bearbeiten / Löschen): Dein Log wird über die Cache-Seite gefunden. Bei einem Cache nur für "
+        "Premium-Mitglieder (Premium Member Only) bekommt ein Konto ohne Premium-Mitgliedschaft dort kein Logbuch; "
+        "der Log wird dann als „nicht gefunden“ gemeldet, obwohl er existiert. Logs erstellen und Entwürfe senden "
+        "funktionieren; einen solchen Log bearbeitest oder löschst du auf der Website.",
+    ),
+    "drafts_source": (
+        "Entwürfe eines anderen Kontos",
+        "„Dieses Konto“ – sendet die Entwürfe des Kontos, mit dem Sie angemeldet sind (normales Verhalten).\n\n"
+        "Anderes Konto (die Liste zeigt Ihre weiteren Konten mit gespeichertem Passwort) – die Entwürfe, die in "
+        "DIESEM Konto warten, werden als Logs des Kontos veröffentlicht, mit dem Sie angemeldet sind. Die Fotos "
+        "jedes Entwurfs werden mitkopiert. Logtyp, Datum und Text eines Entwurfs bleiben unverändert, sofern Sie "
+        "sie nicht in den Feldern links festlegen („[Unverändert]“ behält den Wert des Entwurfs).\n\n"
+        "Die Entwürfe bleiben in ihrem Ursprungskonto, außer Sie haken „Entwürfe nach dem Loggen löschen“ an: "
+        "Ein Entwurf wird dann aus seinem Konto gelöscht, aber erst nachdem sein Log und ALLE Fotos gepostet "
+        "wurden (schlägt etwas fehl, bleibt der Entwurf). Die Auswahl wird nicht gespeichert: Jeder Start der "
+        "App beginnt mit „Dieses Konto“ und ohne Häkchen.",
+    ),
+    "subtract_codes": (
+        "Importierte Codes abziehen",
+        "Normalerweise FÜGEN die Import-Schaltflächen (Import aus GPX / Liste / Konsole, Meine Funde, Benutzer kopieren) Codes zum Feld HINZU (die letzten beiden ersetzen den Inhalt).\n\n"
+        "Solange dieses Kästchen angehakt ist, werden diese fünf Schaltflächen rot und ENTFERNEN die Codes stattdessen "
+        "aus dem Feld - zum Beispiel, um Caches einer Liste mit Challenges, die Sie nicht erfüllen, auszusortieren. "
+        "Ein Code, der nicht im Feld steht, wird einfach übersprungen. Der Cache-Typ-Filter gilt beim Entfernen nicht. "
+        "Das Häkchen verschwindet nach einem Import von selbst (der nächste Import fügt wieder hinzu) und wird nicht gespeichert.",
     ),
     "send_answers": (
         "Antworten senden",
@@ -521,7 +566,7 @@ HELP.update({
         "Koordinaten – setzt die „korrigierten Koordinaten“ jedes Caches auf Geocaching.com aus der GPX-/LOC-Datei "
         "(z. B. bei gelösten Mystery-Caches).\n\n"
         "Persönliche Notizen – lädt die in der GPX-Datei gespeicherte Notiz in die persönliche Notiz des Caches auf "
-        "der Website hoch.\n\nUnterstützte Dateien: .gpx und .loc (eine oder mehrere Dateien oder ein ganzer Ordner).\n\nKoordinaten – die korrigierten Koordinaten stammen aus einem „Final“-Wegpunkt des Caches (GeoGet, Full, Uni, Pocket Query, c:geo) oder, in einer GSAK-Datei, vom Cache selbst, wenn GSAK sie als korrigiert markiert. Eine .loc-Datei enthält nur die normalen Koordinaten des Caches.\n\nNotizen werden gelesen aus:\n• GSAK-GPX – dem „GSAK“-Notiz-Log oder dem GSAK-Notizfeld\n• c:geo-GPX – der persönlichen Notiz\n• GSAK-Export für Garmin – der Kurzbeschreibung (korrigierte Koordinaten nur, wenn der Export auch die Final-Wegpunkte enthält)\n• GeoGet-/Full-/Uni-Exporten – dem Kommentar des Final-Wegpunkts\n• Groundspeak Pocket Query – nur dem Kommentar eines Final-Wegpunkts (eine Pocket Query enthält deine persönliche Notiz nicht)\n\nGar keine Notiz haben: .loc-Dateien und GPX-Dateien ohne eine der genannten Quellen. In der Datei als archiviert markierte Caches lassen sich mit „Archivierte Caches auslassen“ weglassen.",
+        "der Website hoch.\n\nUnterstützte Dateien: .gpx und .loc (eine oder mehrere Dateien oder ein ganzer Ordner).\n\nKoordinaten – die korrigierten Koordinaten stammen aus einem „Final“-Wegpunkt des Caches (GeoGet, Full, Uni, Pocket Query, c:geo) oder, in einer GSAK-Datei, vom Cache selbst, wenn GSAK sie als korrigiert markiert. Eine .loc-Datei enthält nur die normalen Koordinaten des Caches.\n\nNotizen werden gelesen aus:\n• GSAK-GPX – dem „GSAK“-Notiz-Log oder dem GSAK-Notizfeld\n• c:geo-GPX – der persönlichen Notiz\n• GSAK-Export für Garmin – der Kurzbeschreibung (korrigierte Koordinaten nur, wenn der Export auch die Final-Wegpunkte enthält)\n• GeoGet-/Full-/Uni-Exporten – dem Kommentar des Final-Wegpunkts\n• Groundspeak Pocket Query – nur dem Kommentar eines Final-Wegpunkts (eine Pocket Query enthält deine persönliche Notiz nicht)\n\nGar keine Notiz haben: .loc-Dateien und GPX-Dateien ohne eine der genannten Quellen. In der Datei als archiviert markierte Caches lassen sich mit „Archivierte auslassen“ weglassen.",
     ),
     "coords_mode": (
         "Upload-Modus",
@@ -599,8 +644,12 @@ HELP.update({
     ),
     "updates": (
         "Anwendungs-Updates",
-        "Prüft auf GitHub, ob es eine neuere Version von GC Autologger gibt. Ohne deinen Klick wird nichts "
-        "installiert.\n\n"
+        "Prüft auf GitHub, ob es eine neuere Version von GC Autologger gibt.\n\n"
+        "Automatisch aktualisieren – noch bevor sich das Fenster öffnet, sucht die App nach einer "
+        "neueren Version und installiert sie, falls vorhanden, und startet neu; du arbeitest also immer in der neuesten "
+        "Version (der Start dauert dann ein paar Sekunden länger). Lässt sich das Update nicht durchführen (kein Netz, keine "
+        "Schreibrechte), startet die App einfach wie sie ist; jede Version wird nur einmal versucht.\n"
+        "Nicht angehakt – eine neuere Version erscheint nur auf dieser Seite und in der Konsole, du installierst sie mit der Schaltfläche.\n\n"
         "Windows-.exe – die neue Exe wird heruntergeladen, geprüft (Größe und, falls die Version eine "
         "veröffentlicht, ihre SHA-256-Prüfsumme) und beim Drücken von Neu starten ausgetauscht. Die vorherige Exe "
         "bleibt als Sicherung erhalten, falls der Austausch fehlschlägt.\n\n"
