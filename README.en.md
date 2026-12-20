@@ -6,7 +6,7 @@
 [![GUI-CustomTkinter](https://img.shields.io/badge/GUI-CustomTkinter-1db954.svg)](https://customtkinter.tomschimansky.com/)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-**GC Autologger** is a desktop application for batch geocache logging and bulk coordinate uploading on [Geocaching.com](https://www.geocaching.com). It talks to the website directly through its internal REST and tRPC interfaces, just like [c:geo](https://www.cgeo.org/). The app is available in Czech, English and German.
+**GC Autologger** is an open-source desktop application for batch geocache logging and bulk coordinate uploading on [Geocaching.com](https://www.geocaching.com). It talks to the website directly through its internal REST and tRPC interfaces, just like [c:geo](https://www.cgeo.org/). The app is available in Czech, English and German.
 
 It started as a simple script without a graphical interface that clicked the right buttons in a browser. A lot has changed since then: a small project meant to save me from staring at the phone on team trips (I only wanted to log all the caches found that day in a few clicks) has become a full application with plenty of features.
 
