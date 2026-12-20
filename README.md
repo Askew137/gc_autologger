@@ -24,7 +24,7 @@
 * Hromadné přidání a odebrání z Ignore listu, import kódů ze seznamu záložek. Volitelně *Nejdřív zkopírovat do seznamu* (vybereš svůj seznam nebo vytvoříš nový) a *Po ignorování vyprázdnit zdrojový seznam*; ze zdroje se keš odebere až po úspěšném zkopírování. Záložkové seznamy vyžadují Premium.
 
 **Sloučení GPX**
-* Libovolný počet GPX souborů se uloží do jednoho. Formáty: FULL, UNI, Garmin, GeoGet, GSAK a Cachly (varianty exportů z geodeep.club), čte se i pravý Pocket Query a export z c:geo.
+* Libovolný počet GPX souborů se uloží do jednoho. Formáty: FULL, UNI, Garmin, GeoGet, GSAK a Cachly, čte se i pravý Pocket Query a export z c:geo.
 * Formát výstupu se předvolí podle většiny souborů nebo podle vaší volby *Nastavit jako výchozí*. Vypnuté typy keší zůstanou mimo nový soubor.
 * Nic se tiše neztratí: co daný formát neuloží (např. původní souřadnice v UNI / Garmin / GeoGet), vypíše okno po sloučení.
 
