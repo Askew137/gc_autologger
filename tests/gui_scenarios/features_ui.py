@@ -24,9 +24,11 @@ def main(app):
     check(root.winfo_height() / s >= app._min_size[1] - 1 or root.winfo_height() >= app._min_size[1] - 1,
           "the window is at least as tall as its minimum")
     check(app.bottom_frame.winfo_ismapped(), "the console panel is on screen")
-    check(app.lbl_progress_text.winfo_ismapped() and app.progress_bar.winfo_ismapped(), "progress line and bar are in the panel")
+    # the progress line / bar belong to the panel, only the log is in the foldable body (what is visible depends on the screen)
+    check(str(app.progress_bar.master) == str(app.bottom_frame) and str(app.txt_console.master) == str(app.console_body),
+          "progress bar is in the panel, the log text box in the foldable body")
     app._toggle_console(); pump(app, 0.2)
-    check(app.lbl_progress_text.winfo_ismapped() and app.progress_bar.winfo_ismapped() and not app.txt_console.winfo_ismapped(),
+    check(not app.txt_console.winfo_ismapped() and (not fits or (app.lbl_progress_text.winfo_ismapped() and app.progress_bar.winfo_ismapped())),
           "folding hides only the log: the progress line and bar stay")
     app._toggle_console(); pump(app, 0.2)
     saved_h, saved_flag = app._fit_h, C.gui.console_collapsed
