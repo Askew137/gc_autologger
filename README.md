@@ -62,7 +62,7 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
 * **CustomTkinter Dark Theme**: Responsive interface inspired by Spotify and Discord.
 * **Interactive Config & Accounts Editor** (gear in the top right corner): Add, edit, remove accounts and adjust safety sliders directly from the GUI.
 * **Updates**: tick "Update automatically" in the Config page and a newer version is installed at startup (before the window opens, then the app restarts in the newest version); otherwise it is only announced and you update with the button.
-* **Live Progress & Console**: Displays percentage progress, real-time ETA countdown, and color-coded logs. The arrow along the top edge of the console folds and unfolds it; the window cannot be made smaller than what the tabs and the console need.
+* **Live Progress & Console**: Displays percentage progress, real-time ETA countdown, and color-coded logs. The arrow along the top edge of the console folds and unfolds the log (the progress line stays); the window cannot be made smaller than what the tabs and the console need, and on a screen that is too small the log starts folded.
 * **Interface size** (Config page, 75-250 %): scales the whole window, handy on a phone (Termux) or a 4K monitor; `GC_AUTOLOGGER_SCALE=1.5` overrides it for scripted starts.
 * **Features** (Config page): switch the AI functions off, offer the choice to upload coordinates of archived caches (they are left out otherwise), hide the console automatically while the settings are open.
 * **What's new**: after an update a window lists the changes of the new version.

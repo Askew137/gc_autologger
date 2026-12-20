@@ -24,6 +24,17 @@ def main(app):
     check(root.winfo_height() / s >= app._min_size[1] - 1 or root.winfo_height() >= app._min_size[1] - 1,
           "the window is at least as tall as its minimum")
     check(app.bottom_frame.winfo_ismapped(), "the console panel is on screen")
+    check(app.lbl_progress_text.winfo_ismapped() and app.progress_bar.winfo_ismapped(), "progress line and bar are in the panel")
+    app._toggle_console(); pump(app, 0.2)
+    check(app.lbl_progress_text.winfo_ismapped() and app.progress_bar.winfo_ismapped() and not app.txt_console.winfo_ismapped(),
+          "folding hides only the log: the progress line and bar stay")
+    app._toggle_console(); pump(app, 0.2)
+    saved_h, saved_flag = app._fit_h, C.gui.console_collapsed
+    app._fit_h = 300                                       # pretend the screen is far too small
+    check(app._fold_console_on_small_screen() and app.console_collapsed, "a screen too small for the log folds it")
+    check(C.gui.console_collapsed == saved_flag, "...without saving that as the user's choice")
+    app._fit_h = saved_h
+    app._set_console_collapsed(False, save=False); pump(app, 0.2)
     # at the smallest allowed window the Start button must still be whole and some console lines visible
     root.geometry(f"{app._min_size[0]}x{app._min_size[1]}"); pump(app, 0.4)
     check(app.btn_log_start.winfo_height() >= app.btn_log_start.winfo_reqheight() - 1,

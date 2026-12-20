@@ -693,7 +693,8 @@ HELP.update({
         "Nabízet volbu nahrávat souřadnice i archivovaných keší – archivované keše se při nahrávání souřadnic vždy "
         "vynechávají. Po zaškrtnutí se v záložce Nahrát souřadnice objeví volba „Vynechat archivované“ a rozhodnete tam.\n\n"
         "Automaticky skrýt konzoli, když jsou otevřená nastavení – na stránce nastavení konzoli sbalí a potom ji vrátí. "
-        "Šipka na horním okraji konzole ji sbalí a rozbalí kdykoli.",
+        "Šipka na horním okraji konzole sbalí a rozbalí výpis kdykoli (řádek s průběhem zůstane). "
+        "Na příliš malé obrazovce se výpis na začátku sbalí.",
     ),
     "gpx_merge": (
         "Sloučit GPX soubory",

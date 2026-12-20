@@ -148,7 +148,8 @@ HELP_TEXTS = {
         "Offer the choice to upload coordinates of archived caches too – archived caches are always left out of a "
         "coordinate upload. Tick this to get the \"Omit archived\" choice in the Upload coordinates tab and decide there.\n\n"
         "Hide the console automatically while the settings are open – folds the console away on the settings page and "
-        "brings it back afterwards. The arrow at the top edge of the console folds and unfolds it any time.",
+        "brings it back afterwards. The arrow at the top edge of the console folds and unfolds the log any time (the progress line stays). "
+        "On a screen too small for everything the log starts folded.",
     ),
     "gpx_merge": (
         "Merge GPX files",

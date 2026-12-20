@@ -700,7 +700,8 @@ HELP.update({
         "Auswahl anbieten, auch Koordinaten archivierter Caches hochzuladen – archivierte Caches werden beim Koordinaten-"
         "Upload immer ausgelassen. Mit dem Haken erscheint im Tab „Koordinaten hochladen“ die Wahl „Archivierte auslassen“.\n\n"
         "Konsole automatisch ausblenden, solange die Einstellungen offen sind – klappt die Konsole auf der "
-        "Einstellungsseite ein und danach wieder aus. Der Pfeil am oberen Rand der Konsole klappt sie jederzeit ein und aus.",
+        "Einstellungsseite ein und danach wieder aus. Der Pfeil am oberen Rand der Konsole klappt das Protokoll jederzeit ein und aus (die Fortschrittszeile bleibt). "
+        "Auf einem zu kleinen Bildschirm ist das Protokoll anfangs eingeklappt.",
     ),
     "gpx_merge": (
         "GPX-Dateien zusammenführen",

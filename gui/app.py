@@ -2333,11 +2333,12 @@ class UltimateApp:
             self.bottom_frame, text="▼", height=18, corner_radius=6, fg_color="transparent", hover_color=theme.CARD_BORDER,
             text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=11), command=self._toggle_console)
         self.console_toggle.pack(fill="x", padx=10, pady=(2, 0))
-        body = self.console_body = ctk.CTkFrame(self.bottom_frame, fg_color="transparent")
-        body.pack(fill="both", expand=True)
+        # The progress line and bar always stay (a running task is visible even with the log folded away); the log
+        # itself (header + text box) is console_body.
+        top = self.bottom_frame
 
         # Progress status line
-        prog_info_frame = ctk.CTkFrame(body, fg_color="transparent")
+        prog_info_frame = ctk.CTkFrame(top, fg_color="transparent")
         prog_info_frame.pack(fill="x", padx=10, pady=(2, 2))
 
         self.lbl_progress_text = ctk.CTkLabel(prog_info_frame, text=tr("Ready"), font=ctk.CTkFont(weight="bold"))
@@ -2347,9 +2348,12 @@ class UltimateApp:
         self.lbl_eta.pack(side="right")
 
         # Progress bar
-        self.progress_bar = ctk.CTkProgressBar(body, height=12)
+        self.progress_bar = ctk.CTkProgressBar(top, height=12)
         self.progress_bar.pack(fill="x", padx=10, pady=4)
         self.progress_bar.set(0)
+
+        body = self.console_body = ctk.CTkFrame(self.bottom_frame, fg_color="transparent")
+        body.pack(fill="both", expand=True)
 
         # Log Header
         log_header = ctk.CTkFrame(body, fg_color="transparent")
@@ -2402,6 +2406,18 @@ class UltimateApp:
         h = (self.header_frame.winfo_reqheight() + self.tabview.winfo_reqheight() + console) / s
         w = self.tabview.winfo_reqwidth() / s + self._WINDOW_PADDING_W
         return int(w), int(h + self._WINDOW_PADDING_H)
+
+    def _settle_layout_after_reveal(self):
+        """Measure again now that the window is laid out; on a screen too small for the tabs plus the log the log is
+        folded away (not saved as the user's choice) so that nothing is cut off - the arrow unfolds it."""
+        self._apply_min_size(grow=True)
+        self._fold_console_on_small_screen()
+
+    def _fold_console_on_small_screen(self) -> bool:
+        if not self.console_collapsed and self._needed_window_size()[1] > self._fit_h:
+            self._set_console_collapsed(True, save=False)
+            return True
+        return False
 
     def _apply_min_size(self, grow: bool = False):
         """Minimum window size for the console state (never smaller than what the tabs and the console need, but also
@@ -5389,7 +5405,7 @@ class UltimateApp:
         self.root.after(10, self._reveal_window)
         self.root.after(1500, self._reveal_window)
         # the first size estimate was made while the window was hidden: measure again once it is laid out
-        self.root.after(250, lambda: self._apply_min_size(grow=True))
+        self.root.after(250, self._settle_layout_after_reveal)
         self.selftest_exit_code: Optional[int] = None
         if os.environ.get("GC_AUTOLOGGER_SELFTEST"):
             self.root.after(3000, self._selftest)
