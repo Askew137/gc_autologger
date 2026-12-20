@@ -6,7 +6,7 @@
 [![GUI-CustomTkinter](https://img.shields.io/badge/GUI-CustomTkinter-1db954.svg)](https://customtkinter.tomschimansky.com/)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-**GC Autologger** je desktopová aplikace pro hromadné logování keší a hromadné nahrávání souřadnic na [Geocaching.com](https://www.geocaching.com). S webem komunikuje přímo přes jeho interní REST a tRPC rozhraní, stejně jako [c:geo](https://www.cgeo.org/). Aplikace je česky, anglicky a německy.
+**GC Autologger** je open-source desktopová aplikace pro hromadné logování keší a hromadné nahrávání souřadnic na [Geocaching.com](https://www.geocaching.com). S webem komunikuje přímo přes jeho interní REST a tRPC rozhraní, stejně jako napřílad [c:geo](https://www.cgeo.org/). Aplikaci lze používat v češtině, angličtině a němčině.
 
 Původně se jednalo o jednoduchý skript bez grafického rozhraní, který v prohlížeči klikal na správná tlačítka. Od té doby se však mnoho změnilo a z kdysi malého projektu s cílem ušetřit si zírání do telefonu na týmových výpravách (chtěl jsem jen na pár kliknutí zalogovat všechny kešky odlovené v daný den) se stala plnohodnotná aplikace se spoustou funkcí.
 
@@ -63,7 +63,7 @@ Volitelně si `start.sh` můžete nabindovat na libovolný volný příkaz v ter
 echo "alias gc='$PWD/start.sh'" >> ~/.zshrc && source ~/.zshrc
 ```
 
-Pak stačí napsat `gc`.
+Pak stačí napsat `gc` a program se spustí.
 
 ## Podpora a vývoj
 
@@ -99,4 +99,4 @@ Příklad: `python3 main.py log --codes "GC1ABC GC2DEF" --type FOUND --text "TFT
 
 ## Upozornění
 
-Nástroj je určen pro osobní použití ke správě vlastních logů a vyřešených souřadnic. Není určen k hromadnému logování tisíců keší bez podpisu do logbooku, což by bylo zbytečné a proti pravidlům. Geocaching automatizaci nemá rád, používejte GC Autologger na vlastní riziko.
+Nástroj je určen pro osobní použití při správě vlastních logů a vyluštěných souřadnic. Nebyl vytvořen se záměrem hromadně logovat tisíce keší z gauče – takové počínání mi naopak přijde zbytečné a navíc je obvykle proti pravidlům (u většiny typů keší hráč **musí být zapsaný v logbooku**). Geocaching automatizaci mimochodem nemá rád, používejte GC Autologger jen na vlastní nebezpečí :)
