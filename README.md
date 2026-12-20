@@ -6,6 +6,16 @@
 
 **GC Autologger** je desktopová aplikace pro hromadné logování keší a hromadné nahrávání souřadnic na [Geocaching.com](https://www.geocaching.com). S webem komunikuje přímo přes jeho interní REST a tRPC rozhraní, stejně jako [c:geo](https://www.cgeo.org/). Aplikace je česky, anglicky a německy.
 
+Původně se jednalo o jednoduchý skript bez grafického rozhraní, který v prohlížeči klikal na správná tlačítka. Od té doby se však mnoho změnilo a z kdysi malého projektu s cílem ušetřit si zírání do telefonu na týmových výpravách (chtěl jsem jen na pár kliknutí zalogovat všechny kešky odlovené v daný den) se stala plnohodnotná aplikace se spoustou funkcí.
+
+Kromě hromadného logování, editování a mazání logů dnes zvládne zároveň odesílat odpovědi na earth/virtual keše, velmi pohodlným způosobem – uživatel přehledně vidí listing, své poznámky z terénu a může si navolit vzory zpráv. Do psaní odpovědí lze navíc přes API napojit AI asistenta vlastního výběru, který při generování odpovědí na EC přednostně vychází z poznámek uživatele. Případně uživatel může zaškrtnout i auto-send, při kterém aplikace nečeká na schválení a odpovědi se rovnou odesílají.
+
+Aplikace poslouží také jako desktopová náhrada z c:geo, pokud uživatel potřebuje hromadně nahrávat souřadnice. Nahrávání souřadnic zde funguje rycheji a človek má na dním výrazně větší kontrolu – při pádu si aplikace například pamatuje, kde bylo nahrávání přerušeno a dokáže správně navázat. Oproti c:geu umí nahrávat i poznámky a má vestavěné filtry pro typů keší.
+
+Usnadnění života se uživatel dočká i pokud potřebuje používat ignore list. Například jede na dovolenou a sehnal seznam všech biltema keší v oblasti, které jej nezajímají, protože nechce do letadla tahat tyč. GC Autologger umožňuje přidat na ignore list na jedno kliknutí celý seznam, na jedno kliknutí ignore list vyprázdnit a mnoho dalšího.
+
+Nakonec aplikce obsahuje i funkci spokojování více gpx files do jediného. Podporováno je mnoho používaných struktur (Garmin, Cachly, oficiální export z geocachingu či export ze c:gea; a další).
+
 ## Funkce
 
 **Hromadné logování**
