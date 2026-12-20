@@ -108,3 +108,5 @@ Příklad: `python3 main.py log --codes "GC1ABC GC2DEF" --type FOUND --text "TFT
 ## Upozornění
 
 Nástroj je určen pro osobní použití při správě vlastních logů a vyluštěných souřadnic. Nebyl vytvořen se záměrem hromadně logovat tisíce keší z gauče – takové počínání mi naopak přijde zbytečné a navíc je obvykle proti pravidlům (u většiny typů keší hráč **musí být zapsaný v logbooku**). Geocaching automatizaci mimochodem nemá rád, používejte GC Autologger jen na vlastní nebezpečí :)
+
+*Aplikace vznikla za vydatného přispění AI modelů Gemini 3.8-flash a Claude Sonnet 5.5.*
