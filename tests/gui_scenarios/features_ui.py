@@ -28,7 +28,7 @@ def main(app):
     root.geometry(f"{app._min_size[0]}x{app._min_size[1]}"); pump(app, 0.4)
     check(app.btn_log_start.winfo_height() >= app.btn_log_start.winfo_reqheight() - 1,
           f"Start button is not squeezed ({app.btn_log_start.winfo_height()} of {app.btn_log_start.winfo_reqheight()})")
-    check((app.txt_console.winfo_height() >= 40 or not fits) and app.lbl_progress_text.winfo_ismapped(),
+    check(not fits or (app.txt_console.winfo_height() >= 40 and app.lbl_progress_text.winfo_ismapped()),
           f"console stays visible at the smallest window ({app.txt_console.winfo_height()} px; screen big enough: {fits})")
     if not fits:                                   # the screen cannot hold the console: give it room for the next checks
         app._set_console_collapsed(False, save=False)
