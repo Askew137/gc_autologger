@@ -57,6 +57,14 @@ cd gc_autologger
 ./start.sh          # creates the venv, installs the dependencies and starts the app
 ```
 
+Optionally you can bind `start.sh` to any free command in the terminal, for example `gc`. Run this in the project folder (macOS, zsh; in bash use `~/.bashrc` instead of `~/.zshrc`):
+
+```bash
+echo "alias gc='$PWD/start.sh'" >> ~/.zshrc && source ~/.zshrc
+```
+
+Then typing `gc` is enough to start the app.
+
 ## Support and development
 
 * **Settings, Copy diagnostics** (or `GC_Autologger.exe --diagnose`) saves a report `diagnostics.txt` (versions, folders, settings without passwords, network checks, last log lines). Send it with a bug report. Everything the app logs is in `autologger.log` in the folder with `config.json`.

@@ -57,6 +57,14 @@ cd gc_autologger
 ./start.sh          # vytvoří venv, doinstaluje závislosti a spustí aplikaci
 ```
 
+Volitelně si `start.sh` můžete nabindovat na libovolný volný příkaz v terminálu, třeba `gc`. Ve složce projektu spusťte (macOS, zsh; v bashi místo `~/.zshrc` použijte `~/.bashrc`):
+
+```bash
+echo "alias gc='$PWD/start.sh'" >> ~/.zshrc && source ~/.zshrc
+```
+
+Pak stačí napsat `gc`.
+
 ## Podpora a vývoj
 
 * **Nastavení, Kopírovat diagnostiku** (nebo `GC_Autologger.exe --diagnose`) uloží zprávu `diagnostics.txt` (verze, složky, nastavení bez hesel, síťové kontroly, poslední řádky logu). Pošlete ji s hlášením chyby. Vše, co aplikace loguje, je v `autologger.log` ve složce s `config.json`.
