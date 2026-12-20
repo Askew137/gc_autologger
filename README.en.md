@@ -108,3 +108,5 @@ Example: `python3 main.py log --codes "GC1ABC GC2DEF" --type FOUND --text "TFTC"
 ## Disclaimer
 
 This tool is designed for personal use when managing your own logs and solved coordinates. It was not created to bulk-log thousands of caches from the couch – I find that pointless, and it is usually against the rules (for most cache types the player **must be signed in the logbook**). By the way, Geocaching does not like automation, so use GC Autologger at your own risk :)
+
+*The app was developed using Gemini 3.8-flash and Claude Sonnet 5.5.*
