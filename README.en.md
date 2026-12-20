@@ -12,11 +12,19 @@ It started as a simple script without a graphical interface that clicked the rig
 
 Besides batch logging, editing and deleting logs, it can also send answers for EarthCache / virtual caches in a very convenient way: the user clearly sees the listing and their field notes and can choose message templates. An AI assistant of your choice can be connected through its API to write the answers; for EarthCaches it works primarily from the user's notes. The user can also tick auto-send, which does not wait for approval and sends the answers right away.
 
+![Batch logging](docs/screenshots/logovani.png)
+
 The app also works as a desktop replacement for c:geo when coordinates need to be uploaded in bulk. Uploading is faster here and gives you much more control: after a crash the app remembers where the upload was interrupted and can continue correctly. Unlike c:geo it also uploads notes and has built-in filters for cache types.
+
+![Upload coordinates](docs/screenshots/souradnice.png)
 
 It also makes life easier with the ignore list. Say you are going on holiday and have a list of all the Biltema caches in the area that do not interest you because you do not want to carry a pole on the plane: GC Autologger can put the whole list on the ignore list with one click, empty the ignore list with one click, and much more.
 
+![Ignored caches](docs/screenshots/ignore.png)
+
 Finally, the app can merge several GPX files into one. Many commonly used structures are supported (Garmin, Cachly, the official Geocaching export, the c:geo export, and others).
+
+![GPX merge](docs/screenshots/gpx.png)
 
 ## Features
 
@@ -99,4 +107,4 @@ Example: `python3 main.py log --codes "GC1ABC GC2DEF" --type FOUND --text "TFTC"
 
 ## Disclaimer
 
-This tool is designed for personal use to manage your own geocaching logs and solved coordinates. It's not meant for bulk logging thousands of caches without ever signing a logbook. That would be pointless and against the rules. Geocaching also doesn't like automation very much, so use GC Autologger at your own risk.
+This tool is designed for personal use when managing your own logs and solved coordinates. It was not created to bulk-log thousands of caches from the couch – I find that pointless, and it is usually against the rules (for most cache types the player **must be signed in the logbook**). By the way, Geocaching does not like automation, so use GC Autologger at your own risk :)

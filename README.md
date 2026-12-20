@@ -6,17 +6,25 @@
 [![GUI-CustomTkinter](https://img.shields.io/badge/GUI-CustomTkinter-1db954.svg)](https://customtkinter.tomschimansky.com/)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-**GC Autologger** je open-source desktopová aplikace pro hromadné logování keší a hromadné nahrávání souřadnic na [Geocaching.com](https://www.geocaching.com). S webem komunikuje přímo přes jeho interní REST a tRPC rozhraní, stejně jako napřílad [c:geo](https://www.cgeo.org/). Aplikaci lze používat v češtině, angličtině a němčině.
+**GC Autologger** je open-source desktopová aplikace pro hromadné logování keší a hromadné nahrávání souřadnic na [Geocaching.com](https://www.geocaching.com). S webem komunikuje přímo přes jeho interní REST a tRPC rozhraní, stejně jako například [c:geo](https://www.cgeo.org/). Aplikaci lze používat v češtině, angličtině a němčině.
 
 Původně se jednalo o jednoduchý skript bez grafického rozhraní, který v prohlížeči klikal na správná tlačítka. Od té doby se však mnoho změnilo a z kdysi malého projektu s cílem ušetřit si zírání do telefonu na týmových výpravách (chtěl jsem jen na pár kliknutí zalogovat všechny kešky odlovené v daný den) se stala plnohodnotná aplikace se spoustou funkcí.
 
 Kromě hromadného logování, editování a mazání logů dnes zvládne zároveň odesílat odpovědi na earth/virtual keše, velmi pohodlným způsobem – uživatel přehledně vidí listing, své poznámky z terénu a může si navolit vzory zpráv. Do psaní odpovědí lze navíc přes API napojit AI asistenta vlastního výběru, který při generování odpovědí na EC přednostně vychází z poznámek uživatele. Případně uživatel může zaškrtnout i auto-send, při kterém se nečeká na schválení a odpovědi se rovnou odesílají.
 
+![Hromadné logování](docs/screenshots/logovani.png)
+
 Aplikace poslouží také jako desktopová náhrada c:geo, pokud uživatel potřebuje hromadně nahrávat souřadnice. Nahrávání souřadnic zde funguje rychleji a člověk má nad ním i výrazně větší kontrolu – při pádu si aplikace například pamatuje, kde bylo nahrávání přerušeno, a dokáže správně navázat. Oproti c:geu umí nahrávat i poznámky a má vestavěné filtry pro typy keší.
+
+![Nahrát souřadnice](docs/screenshots/souradnice.png)
 
 Usnadnění života se uživatel dočká i tehdy, pokud potřebuje používat ignore list. Například jede na dovolenou a sehnal seznam všech biltema keší v oblasti, které jej nezajímají, protože nechce do letadla tahat tyč. GC Autologger umožňuje přidat na ignore list na jedno kliknutí celý seznam, na jedno kliknutí ignore list vyprázdnit a mnoho dalšího.
 
+![Ignorované keše](docs/screenshots/ignore.png)
+
 Nakonec aplikace obsahuje i funkci slučování více GPX souborů do jednoho. Podporováno je mnoho používaných struktur (Garmin, Cachly, oficiální export z geocachingu či export z c:geo; a další).
+
+![Sloučení GPX](docs/screenshots/gpx.png)
 
 ## Funkce
 
