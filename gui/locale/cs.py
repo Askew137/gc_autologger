@@ -363,6 +363,7 @@ CATALOG.update({
     "Set defaults": "Výchozí hodnoty",
     "Language:": "Jazyk:",
     "Theme:": "Motiv:",
+    "Interface size:": "Velikost rozhraní:",
     "The change is applied after restarting the app.": "Změna se projeví po restartu aplikace.",
     "Restart now": "Restartovat teď",
     "Set default": "Nastavit jako výchozí",
@@ -481,13 +482,95 @@ CATALOG.update({
         "Zalogovat koncepty účtu {source} jako {active}?\n\nLogy vytvoří {active} (veřejně, s fotkami z konceptů). Koncepty samotné zůstanou v účtu {source}.",
 })
 
+CATALOG.update({
+    'AI functions are switched off (see Features above).': 'Funkce AI jsou vypnuté (viz Funkce výše).',
+    'Add files': 'Přidat soubory',
+    'Add folder': 'Přidat složku',
+    'Add the GPX files to merge first.': 'Nejdřív přidejte GPX soubory ke sloučení.',
+    'Browse': 'Procházet',
+    'Choose where to save the merged file.': 'Vyberte, kam se sloučený soubor uloží.',
+    'Clear list': 'Vymazat seznam',
+    'Copy to a list': 'Zkopírovat do seznamu',
+    'Copy to a list first': 'Nejdřív zkopírovat do seznamu',
+    'Features': 'Funkce',
+    'GPX files': 'GPX soubory',
+    'Hide the console automatically while the settings are open': 'Automaticky skrýt konzoli, když jsou otevřená nastavení',
+    'Merge': 'Sloučit',
+    'Merge GPX': 'Sloučení GPX',
+    'Merge GPX files into one': 'Sloučit GPX soubory do jednoho',
+    'Merging...': 'Slučuji...',
+    'Name of your bookmark list to copy the caches to (it is created if it does not exist):': 'Název vašeho záložkového seznamu, do kterého se keše zkopírují (když neexistuje, vytvoří se):',
+    "You have no bookmark list named '{name}'. Create it now?": 'Nemáte záložkový seznam s názvem „{name}“. Vytvořit ho teď?',
+    'No files loaded.': 'Žádné soubory.',
+    'Offer the choice to upload coordinates of archived caches too': 'Nabízet volbu nahrávat souřadnice i archivovaných keší',
+    'Output format:': 'Výstupní formát:',
+    'Save as:': 'Uložit jako:',
+    'Save the merged file as': 'Uložit sloučený soubor jako',
+    'Saved {count} caches from {files} file(s) to {path}.': 'Uloženo {count} keší z {files} souborů do {path}.',
+    'Select GPX file(s)': 'Vyberte GPX soubor(y)',
+    'Set as default': 'Nastavit jako výchozí',
+    'The file already exists:\n{path}\nOverwrite it?': 'Soubor už existuje:\n{path}\nPřepsat ho?',
+    'Updated to version {version}': 'Aktualizováno na verzi {version}',
+    "What's new": 'Co je nového',
+    'Where the merged file is saved...': 'Kam se sloučený soubor uloží...',
+    'most of the files are in this format': 'v tomto formátu je nejvíc souborů',
+    'your default': 'váš výchozí',
+    '{count} duplicate(s) merged.': 'Sloučeno duplicit: {count}.',
+    '{count} file(s) could not be read.': 'Soubory, které nešlo přečíst: {count}.',
+    '{count} file(s) loaded.': 'Načteno souborů: {count}.',
+})
+
+CATALOG.update({
+    'FULL: everything the database has - original coordinates on the cache, the final (with the note) as an additional waypoint.': 'FULL: všechno, co je v databázi – původní souřadnice na keši, finálka (s poznámkou) jako vedlejší bod.',
+    'UNI: cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.': 'UNI: keš i finálka mají finální souřadnice (některé mobilní aplikace pak ukážou samotnou keš na finálce); bez původních souřadnic.',
+    'Garmin: for loading straight into a GPS - one waypoint per cache at the final coordinates, the note in the short description.': 'Garmin: pro přímé nahrání do GPS – jeden bod na keš na finálních souřadnicích, poznámka v krátkém popisu.',
+    'GeoGet: for further work in GeoGet - the cache itself without coordinates, the final as an additional waypoint (prefix FZ).': 'GeoGet: pro další práci v GeoGetu – samotná keš bez souřadnic, finálka jako vedlejší bod (předpona FZ).',
+    'GSAK: for further work in GSAK - final coordinates on the cache, the original ones and the note in GSAK fields.': 'GSAK: pro další práci v GSAKu – finální souřadnice na keši, původní a poznámka v polích GSAK.',
+    'Saved, but the {format} format cannot hold everything:': 'Uloženo, ale formát {format} neuloží všechno:',
+})
+
+CATALOG.update({
+    '➕ New list...': '➕ Nový seznam...',
+    'Name of the new list': 'Název nového seznamu',
+    'Type a name for the new list.': 'Zadejte název nového seznamu.',
+    'Bookmark list to copy the caches to before they leave the source list:': 'Záložkový seznam, do kterého se keše zkopírují, než opustí zdrojový seznam:',
+})
+
+CATALOG.update({
+    'GPX files:': 'Soubory GPX:',
+    'Select GPX file(s) or a folder...': 'Vyberte soubory GPX nebo složku...',
+    '{count} omitted by the cache type filter.': '{count} vynecháno filtrem typů keší.',
+})
+
+CATALOG.update({
+    'Cachly: for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).': 'Cachly: pro přímé nahrání do aplikace Cachly – jeden minimální bod na keš na finálních souřadnicích (jen název, typ a poznámka).',
+})
+
+CATALOG.update({
+    '{n} caches had different final coordinates in different files; the one from the later file was kept': 'U {n} keší se finální souřadnice v jednotlivých souborech lišily; ponechány jsou ty z pozdějšího souboru.',
+    'The notes of {n} caches differed between files and neither contained the other; the longer one was kept': 'Poznámky {n} keší se v souborech lišily a jedna neobsahovala druhou; ponechána je delší.',
+    'Original coordinates of {n} caches cannot be stored in the {label} flavour and were dropped': 'Původní souřadnice {n} keší formát {label} neumí uložit, proto se vynechaly.',
+    'The note of {n} caches was dropped: the {label} flavour stores a note only together with final coordinates': 'Poznámka {n} keší se vynechala: formát {label} ukládá poznámku jen spolu s finálními souřadnicemi.',
+    'The Cachly flavour stores only the name, type, coordinates and the note: logs, attributes, descriptions, owner, difficulty, terrain and the like of {n} caches were dropped': 'Formát Cachly ukládá jen název, typ, souřadnice a poznámku: logy, atributy, popisy, vlastníka, obtížnost, terén a podobné údaje {n} keší se vynechaly.',
+    '{n} additional waypoints (parking, stages ...) were dropped: the Cachly flavour has one waypoint per cache': '{n} vedlejších bodů (parkoviště, etapy ...) se vynechalo: formát Cachly má jeden bod na keš.',
+    'GARMIN keeps the note in the short description: {n} caches had their own short description, which was replaced by the note': 'Garmin drží poznámku v krátkém popisu: {n} keší mělo vlastní krátký popis, ten byl nahrazen poznámkou.',
+    '{n} caches have final coordinates but no known original ones; the GSAK flavour marks a correction only together with the original coordinates, so they are stored as plain coordinates': '{n} keší má finální souřadnice, ale původní nejsou známé; GSAK označí úpravu jen spolu s původními souřadnicemi, proto se uložily jako obyčejné souřadnice.',
+    'Own name, date, description and extension data of {n} final waypoints were not kept: the {label} flavour stores the final coordinates in the cache waypoint': 'Vlastní název, datum, popis a rozšiřující data {n} finálních bodů se neuložily: formát {label} ukládá finální souřadnice přímo do bodu keše.',
+    'The own comment of {n} final waypoints differed from the note and was replaced by the note in the {label} flavour': 'Vlastní komentář {n} finálních bodů se lišil od poznámky a ve formátu {label} ho nahradila poznámka.',
+    'GSAK/c:geo extension data (watch, premium, favourite points, emoji ...) of {n} caches is not part of the {label} flavour and was dropped': 'Rozšiřující data GSAK/c:geo (sledování, premium, oblíbené body, emoji ...) {n} keší nejsou součástí formátu {label} a vynechala se.',
+    'GSAK/c:geo extension data of {n} additional waypoints is not part of the {label} flavour and was dropped': 'Rozšiřující data GSAK/c:geo {n} vedlejších bodů nejsou součástí formátu {label} a vynechala se.',
+})
+
 HELP.update({
     "appearance": (
         "Vzhled a jazyk",
         "Jazyk – jazyk oken, tlačítek a nápověd aplikace (angličtina, čeština, němčina). "
         "Texty výstupní konzole, README a vše, co jste napsali sami (šablony, prompty), zůstává beze změny.\n\n"
         "Motiv – tmavý, světlý, nebo systémový (podle barevného režimu vašeho operačního systému).\n\n"
-        "Obě nastavení se ukládají hned a projeví se po restartu aplikace (jakmile něco změníte, objeví se "
+        "Velikost rozhraní – zvětší nebo zmenší celé okno (text, tlačítka, mezery) od 75 % do 250 %. Hodí se na malé "
+        "dotykové obrazovce (např. aplikace v Termuxu na telefonu) nebo na monitoru s velmi vysokým rozlišením. Při "
+        "skriptovaném spuštění nastavení přebije proměnná prostředí GC_AUTOLOGGER_SCALE=1.5.\n\n"
+        "Všechna nastavení se ukládají hned a projeví se po restartu aplikace (jakmile něco změníte, objeví se "
         "tlačítko „Restartovat teď“).",
     ),
     "action_mode": (
@@ -596,7 +679,43 @@ HELP.update({
         "Kódy přidáte vložením nebo importem z GPX / seznamu záložek a stisknutím Start. Keše, které už jsou "
         "ignorované, se přeskočí bez jakéhokoli požadavku. „Načíst ignorované keše“ načte váš aktuální seznam "
         "ignorovaných, abyste je mohli přestat ignorovat.\n\n"
-        "Seznam s názvem „ignore“ se v rozbalovací nabídce seznamů zobrazuje jako první.",
+        "Seznam s názvem „ignore“ se v rozbalovací nabídce seznamů zobrazuje jako první.\n\n"
+        "„Nejdřív zkopírovat do seznamu“: každá ignorovaná keš se navíc přidá do vašeho záložkového seznamu podle výběru "
+        "(vyberete některý ze svých seznamů nebo vytvoříte nový; volba se pamatuje, kliknutím na název ji změníte). Spolu s "
+        "„Po ignorování vyprázdnit zdrojový seznam“ se keš odebere ze zdrojového seznamu až po úspěšném zkopírování - když "
+        "se kopie nepovede, ve zdrojovém seznamu zůstane. Hodí se jako krátkodobý „koš“ pro ignorované keše. Obě zaškrtnutí "
+        "se pamatují. Vyžaduje Premium (záložkové seznamy jsou prémiová funkce).",
+    ),
+    "features": (
+        "Funkce",
+        "Přepínače částí aplikace, které nepotřebujete každý den.\n\n"
+        "Zapnout AI – zobrazí nebo skryje všechny funkce AI (nastavení, odpovědi AI). Uložení asistenti zůstanou.\n\n"
+        "Nabízet volbu nahrávat souřadnice i archivovaných keší – archivované keše se při nahrávání souřadnic vždy "
+        "vynechávají. Po zaškrtnutí se v záložce Nahrát souřadnice objeví volba „Vynechat archivované“ a rozhodnete tam.\n\n"
+        "Automaticky skrýt konzoli, když jsou otevřená nastavení – na stránce nastavení konzoli sbalí a potom ji vrátí. "
+        "Šipka na horním okraji konzole ji sbalí a rozbalí kdykoli.",
+    ),
+    "gpx_merge": (
+        "Sloučit GPX soubory",
+        "Nahrajte libovolné množství GPX souborů (Procházet soubory, nebo vložte cesty oddělené „;“) a uložte je jako JEDEN nový soubor.\n\n"
+        "Formáty jsou varianty exportů z geodeep.club (stejné keše zapsané různě):\n"
+        "FULL – všechno, co je v databázi: původní souřadnice na keši, finálka (s poznámkou) jako vedlejší bod.\n"
+        "UNI – keš i finálka mají finální souřadnice (některé mobilní aplikace pak ukážou samotnou keš na finálce); bez původních souřadnic.\n"
+        "Garmin – pro přímé nahrání do GPS: jeden bod na keš na finálních souřadnicích, poznámka v krátkém popisu.\n"
+        "GeoGet – pro další práci v GeoGetu: samotná keš bez souřadnic, finálka jako vedlejší bod (předpona FZ).\n"
+        "GSAK – pro další práci v GSAKu: finální souřadnice na keši, původní a poznámka v polích GSAK.\n"
+        "Cachly – pro přímé nahrání do aplikace Cachly – jeden minimální bod na keš na finálních souřadnicích (jen název, typ a poznámka).\n"
+        "Přečte se i pravý Pocket Query nebo export z c:geo (počítá se jako FULL / GSAK).\n\n"
+        "Typy keší: vypnuté typy zůstanou mimo nový soubor (i s vedlejšími body). Keš, u které soubor typ neuvádí, se vždy ponechá. "
+        "Volba se pamatuje.\n\n"
+        "Když žádný nevyberete, použije se formát, ve kterém je nejvíc nahraných souborů. „Nastavit jako výchozí“ zajistí, "
+        "že se vždy použije vybraný formát.\n\n"
+        "Nic se tiše neztrácí: logy, atributy, popisy a vedlejší body (parkoviště, etapy ...) zůstanou ve všech formátech. "
+        "Co formát neuloží, se po sloučení vypíše v okně: původní souřadnice (UNI, Garmin, GeoGet), poznámka keše bez "
+        "finálky (FULL, UNI, GeoGet), skutečný krátký popis, který Garmin nahradí poznámkou, data rozšíření GSAK / c:geo "
+        "(všude kromě GSAK), vlastní název a datum finálního bodu (Garmin, GSAK). Nejúplnější výsledek dává FULL (nebo GSAK).\n\n"
+        "Keš, která je ve více souborech, se zapíše jednou: údaje ze všech souborů se spojí, vyhraje delší poznámka a "
+        "úplnější záznam. Cesta „Uložit jako“ se pamatuje, dokud ji nezměníte. Existující soubor se přepíše až po potvrzení.",
     ),
     "accounts": (
         "Účty Geocaching.com",

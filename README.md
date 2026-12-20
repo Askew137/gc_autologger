@@ -52,14 +52,20 @@ GC Autologger communicates directly with Geocaching.com's internal REST and tRPC
 
 ### 👥 Copy User & Ignore List
 * **My finds** (button under the GC codes box in *Bulk log caches*): pop-up with a start date and an end date that loads the caches you found in that range into the codes box, e.g. to edit or delete a whole day of logs.
-* **Copy user** (the button next to it, also a pop-up): scans another user's logged caches between a start and an end date (via ultra-fast Direct HTTP or password mode) and loads them into the codes box so you can log the same caches on your account.
-* **Ignore List**: Bulk-add hundreds of caches to your ignore bookmark list in seconds.
+* **Copy user** (the button next to it, also a pop-up): scans another user's logged caches between a start and an end date (public search, or with that user's password by reading the user's own log table page by page over plain HTTP) and loads them into the codes box so you can log the same caches on your account.
+* **Ignore List**: Bulk-add hundreds of caches to your ignore bookmark list in seconds. Optional *Copy to a list first*: every ignored cache is also added to one of your bookmark lists (pick from a drop-down or create a new one; remembered). Together with "Empty source list on ignore" it is removed from the source list only after the copy worked - handy as a short-lived "bin". Both tick boxes are remembered. Bookmark lists are a Premium feature.
+
+### 🗂️ Merge GPX
+* **Merge GPX** (own tab): load any number of GPX files (the six geodeep.club flavours FULL, UNI, Garmin, GeoGet, GSAK, Cachly, a genuine Pocket Query, a c:geo export) and save them as ONE new file in the flavour you choose. Cache types you switch off stay out of the new file (same icon filter as elsewhere). The format most files have is preselected unless you tick *Set as default*; the *Save as* path is remembered. Nothing is dropped silently: logs, attributes, descriptions and additional waypoints are kept in every flavour; what a flavour cannot hold (e.g. original coordinates in UNI / Garmin / GeoGet) is listed in a window after the merge. A cache found in several files is written once, combining the data of all of them. Also on the command line: `python main.py gpx-merge --file a.gpx --file b.gpx --to merged.gpx`.
 
 ### 💻 Modern GUI + Terminal CLI
 * **CustomTkinter Dark Theme**: Responsive interface inspired by Spotify and Discord.
 * **Interactive Config & Accounts Editor** (gear in the top right corner): Add, edit, remove accounts and adjust safety sliders directly from the GUI.
 * **Updates**: tick "Update automatically" in the Config page and a newer version is installed at startup (before the window opens, then the app restarts in the newest version); otherwise it is only announced and you update with the button.
-* **Live Progress & Console**: Displays percentage progress, real-time ETA countdown, and color-coded logs.
+* **Live Progress & Console**: Displays percentage progress, real-time ETA countdown, and color-coded logs. The arrow along the top edge of the console folds and unfolds it; the window cannot be made smaller than what the tabs and the console need.
+* **Interface size** (Config page, 75-250 %): scales the whole window, handy on a phone (Termux) or a 4K monitor; `GC_AUTOLOGGER_SCALE=1.5` overrides it for scripted starts.
+* **Features** (Config page): switch the AI functions off, offer the choice to upload coordinates of archived caches (they are left out otherwise), hide the console automatically while the settings are open.
+* **What's new**: after an update a window lists the changes of the new version.
 * **CLI Mode**: Full terminal interface available via `./start.sh --cli`.
 * **Scriptable commands**: every operation also runs without a window, see [Command line](#-command-line-no-window) below.
 
@@ -75,7 +81,7 @@ For Windows users, no Python installation or command-line setup is required:
 
 Prefer no installation? Download the portable `GC_Autologger.exe` instead and double-click it.
 
-> **Note:** the optional browser fallback (CAPTCHA login, Copy User in password mode when direct HTTP fails) needs Playwright + Chromium, which are **not** bundled in the exe. The normal HTTP login and all other features work without it; for the browser fallback run the app from source.
+> **Note:** the optional browser fallback (CAPTCHA login only) needs Playwright + Chromium, which are **not** bundled in the exe. The normal HTTP login and all other features work without it; for the browser fallback run the app from source.
 
 ---
 
@@ -132,6 +138,7 @@ python3 main.py ignore --codes GC1ABC --yes
 python3 main.py drafts --list                              # show the drafts / --publish to publish them
 python3 main.py coords --file waypoints.gpx --mode unmodified --dry-run
 python3 main.py lists  [--show NAME_OR_CODE]
+python3 main.py gpx-merge --file a.gpx --file dir/ --to merged.gpx [--format garmin] [--skip-types events,earth]   # merge GPX files, offline
 python3 main.py diagnose [--online]                        # support report, see below
 ```
 

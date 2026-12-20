@@ -29,6 +29,7 @@ except ImportError:
     CTK_AVAILABLE = False
 
 from core.config import (
+    clamp_ui_scale, UI_SCALES,
     FilterConfig,
     AiProfile, DEFAULT_ANSWER_INTRO,
     ConfigManager, AccountConfig, AnswerTemplate, AiConfig,
@@ -52,6 +53,7 @@ from gui.ai_dialog import AiAssistantDialog
 from gui.svg_icon import load_svg, native_image, render_pil
 from gui.reorder import DragReorder
 from gui.help import help_button, section_header
+from gui.list_picker import ListPickerDialog
 from operations.cache_logger import CacheLogger, LOG_TYPE_NAMES, format_answer_message
 from operations.multi_account import run_on_accounts, open_account_client
 from operations.user_copy import UserLogCopier
@@ -60,6 +62,8 @@ from core import i18n
 from core.i18n import tr, src
 from core import updater
 from core import applog, diagnostics
+from core import whats_new
+from core import gpx_merge
 from core.updater import ReleaseInfo
 import gui.theme as theme
 
@@ -85,12 +89,18 @@ class UltimateApp:
         self.TAB_LOGGER = tr("Bulk log caches")
         self.TAB_COORDS = tr("Upload coordinates")
         self.TAB_IGNORE = tr("Ignore list")
+        self.TAB_GPX = tr("Merge GPX")
         self.TAB_SETTINGS = tr("Config & accounts")
 
         # Setup CustomTkinter appearance
         ctk.set_appearance_mode(self.config.gui.theme)
         self._applied_theme = self.config.gui.theme
         ctk.set_default_color_theme(self.config.gui.color_theme)
+        # interface size: GC_AUTOLOGGER_SCALE (e.g. 1.5, for scripted starts such as Termux) wins over the setting
+        self._applied_scale = clamp_ui_scale(os.environ.get("GC_AUTOLOGGER_SCALE") or self.config.gui.ui_scale)
+        if self._applied_scale != 1.0:
+            ctk.set_widget_scaling(self._applied_scale)
+            ctk.set_window_scaling(self._applied_scale)
 
         self.root = ctk.CTk()
         # Build the whole UI while the window is hidden: every forced redraw of a visible window is painted on screen
@@ -99,8 +109,13 @@ class UltimateApp:
         applog.install_excepthooks(self.root)      # uncaught errors -> autologger.log (the exe has no console)
         theme.install_button_autofit()
         self.root.title(tr("GC Autologger v{APP_VERSION}", APP_VERSION=APP_VERSION))
-        self.root.geometry("1050x780")
-        self.root.minsize(800, 560)
+        # window size in unscaled units; with a scale above 100 % it must still fit on the screen
+        fit_w = int(self.root.winfo_screenwidth() / self._applied_scale) - 20
+        fit_h = int(self.root.winfo_screenheight() / self._applied_scale) - 80
+        self._fit_w, self._fit_h = fit_w, fit_h
+        self.root.geometry(f"{min(1050, fit_w)}x{min(780, fit_h)}")
+        self.console_collapsed = bool(self.config.gui.console_collapsed)
+        self._console_before_settings: Optional[bool] = None     # console state to restore when the settings close
 
         # Auto-updater state
         updater.cleanup_update_artifacts()
@@ -127,7 +142,7 @@ class UltimateApp:
         self._run_locked = False          # settings of the tabs are greyed out while an operation runs
         self.running_op = ""
         self.ignore_source_list_code: Optional[str] = None
-        self.var_empty_source_list = ctk.BooleanVar(value=False)
+        self.var_empty_source_list = ctk.BooleanVar(value=bool(self.config.ignore_empty_source))
 
         # Console log buffering for high UI responsiveness
         self._log_buffer: List[str] = []
@@ -264,31 +279,42 @@ class UltimateApp:
         self.header_frame.pack(fill="x", side="top")
         self._build_header()
 
-        # 2. Main Tab View
+        # 2. Console panel (packed below the tabs, after them: a small window squeezes the console, never the tab
+        #    content - the minimum window size below keeps at least a few console lines visible)
+        self.bottom_frame = ctk.CTkFrame(self.root, height=220, corner_radius=8, fg_color=theme.CARD_BG)
+
+        # 3. Main Tab View
         self.tabview = ctk.CTkTabview(self.root, corner_radius=8, command=self._on_tab_changed)
         self.tabview.pack(fill="both", expand=True, padx=14, pady=(10, 5))
+        self.bottom_frame.pack(fill="x", side="bottom", padx=14, pady=(5, 12))
 
         self.tab_logger = self.tabview.add(self.TAB_LOGGER)
-        self.tab_coords = self.tabview.add(self.TAB_COORDS)
         self.tab_ignore = self.tabview.add(self.TAB_IGNORE)
+        self.tab_coords = self.tabview.add(self.TAB_COORDS)
+        self.tab_gpx = self.tabview.add(self.TAB_GPX)
         # Config & accounts is not a tab: it is a page that the gear in the header opens in place of the tabs
         self.tab_settings = ctk.CTkFrame(self.root, corner_radius=8)
         self._settings_visible = False
         self._add_tab_icons({
             self.TAB_LOGGER: "tab_log", self.TAB_COORDS: "tab_coords", self.TAB_IGNORE: "tab_ignore",
+            self.TAB_GPX: "tab_gpx",
         })
 
         self._build_tab_coords()
         self._build_tab_logger()
         self.root.after(400, self._poll_code_dates)
         self._build_tab_ignore()
+        self._build_tab_gpx()
         self._build_tab_settings()
         self._refresh_account_pickers()
 
-        # 3. Bottom Frame (Progress bar & Console Log)
-        self.bottom_frame = ctk.CTkFrame(self.root, height=220, corner_radius=8, fg_color=theme.CARD_BG)
-        self.bottom_frame.pack(fill="x", side="bottom", padx=14, pady=(5, 12))
+        # 4. Progress bar & console log (inside the bottom frame)
         self._build_bottom_panel()
+        self._set_console_collapsed(self.console_collapsed, save=False)
+        # the first window is at least as big as the minimum (the default 1050x780 is too small for tabs + console)
+        need_w, need_h = self._min_size
+        need_h -= self._BANNER_ROOM                      # no banner at the start: it needs no room yet
+        self.root.geometry(f"{max(min(1050, self._fit_w), need_w)}x{max(min(780, self._fit_h), need_h)}")
 
     @staticmethod
     def _dated_codes_text(codes: List[str], code_dates: Optional[Dict[str, str]]) -> str:
@@ -396,6 +422,7 @@ class UltimateApp:
             self.tab_settings.pack_forget()
             self.tabview.pack(fill="both", expand=True, padx=14, pady=(10, 5))
         self.btn_settings.configure(fg_color=theme.ACCENT_BLUE if show else "transparent")
+        self._apply_console_for_settings(show)
         if not show:
             self._check_active_checkpoint()
 
@@ -564,6 +591,7 @@ class UltimateApp:
             self.coords_opt_frame, text=tr("Omit archived"), variable=self.var_coords_skip_archived,
             command=self._on_coords_skip_archived_changed)
         self.chk_coords_skip_archived.grid(row=4, column=1, columnspan=3, padx=10, pady=(0, 8), sticky="w")
+        self._apply_archived_option_visibility()
 
         # Row 5: the same upload for other saved accounts too, one after another
         self.picker_coords_accounts = AccountPicker(
@@ -1040,7 +1068,8 @@ class UltimateApp:
         self.seg_answers.configure(state=state)
         # headings follow their controls (greyed while locked, like "Send only" does for the log fields)
         muted_or_normal = theme.TEXT_MUTED if locked else theme.TEXT_PRIMARY
-        for lbl in (self.lbl_logger_action, self.lbl_cache_types, self.lbl_coords_data, self.lbl_coords_types, self.lbl_coords_status):
+        for lbl in (self.lbl_logger_action, self.lbl_cache_types, self.lbl_coords_data, self.lbl_coords_types, self.lbl_coords_status,
+                    self.lbl_gpx_types):
             lbl.configure(text_color=muted_or_normal)
         self._refresh_answers_label()
         self.filter_bar_logger.set_locked(locked)
@@ -1049,6 +1078,7 @@ class UltimateApp:
         for w in (self.chk_upload_coords, self.chk_upload_notes, self.chk_coords_skip_archived):
             w.configure(state=state)
         self.filter_bar_coords.set_locked(locked)
+        self.filter_bar_gpx.set_locked(locked)
         self.picker_coords_accounts.set_enabled(not locked)
         self.picker_ignore_accounts.set_enabled(not locked)
         self.combo_drafts_source.configure(state="disabled" if locked else "readonly")
@@ -1140,9 +1170,381 @@ class UltimateApp:
             btn_row,
             text=tr("Empty source list on ignore"),
             font=ctk.CTkFont(size=12),
-            variable=self.var_empty_source_list
+            variable=self.var_empty_source_list,
+            command=self._on_ignore_empty_source_changed
         )
         self.chk_ignore_empty_source.pack(side="left", padx=10)
+
+        # Friend's idea: keep a copy of the caches in a list of the user's choice before they leave the source list
+        self.var_ignore_copy = ctk.BooleanVar(value=bool(self.config.ignore_copy_enabled and self.config.ignore_copy_list_name))
+        self.chk_ignore_copy = ctk.CTkCheckBox(
+            btn_row, text=tr("Copy to a list first"), font=ctk.CTkFont(size=12),
+            variable=self.var_ignore_copy, command=self._on_ignore_copy_toggled)
+        self.chk_ignore_copy.pack(side="left", padx=10)
+        self.btn_ignore_copy_list = ctk.CTkButton(btn_row, text="", width=120, height=26, fg_color=theme.ACCENT_BLUE,
+                                                  font=ctk.CTkFont(size=12, weight="bold"), command=self._ask_ignore_copy_list)
+        self._refresh_ignore_copy_widgets()
+
+    # --------------------------------------------------------------------------
+    # Tab: merge GPX files into one
+    # --------------------------------------------------------------------------
+
+    def _build_tab_gpx(self):
+        self.gpx_merge_files: List[str] = []
+        self._gpx_formats: Dict[str, str] = {}
+        self._gpx_manual_format: Optional[str] = None       # picked for this session by the user
+        self._gpx_merging = False
+
+        # Source bar (the same look as the coordinate upload tab)
+        file_frame = ctk.CTkFrame(self.tab_gpx, fg_color="transparent")
+        file_frame.pack(fill="x", pady=8, padx=6)
+        ctk.CTkLabel(file_frame, text=tr("GPX files:"), font=ctk.CTkFont(weight="bold")).pack(side="left", padx=5)
+        self.entry_gpx_source = ctk.CTkEntry(file_frame, placeholder_text=tr("Select GPX file(s) or a folder..."))
+        self.entry_gpx_source.pack(side="left", fill="x", expand=True, padx=8)
+        self.entry_gpx_source.bind("<Return>", lambda _e: self._gpx_read_entry())
+        self.entry_gpx_source.bind("<FocusOut>", lambda _e: self._gpx_read_entry())
+        ctk.CTkButton(file_frame, text=tr("Browse file(s)"), width=110, command=self._gpx_add_files).pack(side="left", padx=4)
+        ctk.CTkButton(file_frame, text=tr("Clear list"), width=90, fg_color=theme.CARD_BORDER,
+                      text_color=theme.TEXT_PRIMARY, command=self._gpx_clear).pack(side="left", padx=4)
+
+        # Options
+        opt = ctk.CTkFrame(self.tab_gpx)
+        opt.pack(fill="x", pady=6, padx=6)
+        opt.grid_columnconfigure(1, weight=1)
+        self.gpx_opt_frame = opt
+
+        ctk.CTkLabel(opt, text=tr("Output format:"), font=ctk.CTkFont(weight="bold")).grid(
+            row=0, column=0, padx=10, pady=(8, 4), sticky="w")
+        fmt_row = ctk.CTkFrame(opt, fg_color="transparent")
+        fmt_row.grid(row=0, column=1, padx=10, pady=(8, 4), sticky="w")
+        self.combo_gpx_format = ctk.CTkComboBox(fmt_row, values=[gpx_merge.FORMAT_LABELS[f] for f in gpx_merge.FORMATS],
+                                                width=160, state="readonly", command=self._on_gpx_format_picked)
+        self.combo_gpx_format.pack(side="left")
+        self.var_gpx_default = ctk.BooleanVar(value=bool(self.config.gpx_merge.default_format))
+        ctk.CTkCheckBox(fmt_row, text=tr("Set as default"), variable=self.var_gpx_default,
+                        command=self._on_gpx_default_toggled).pack(side="left", padx=14)
+        self.lbl_gpx_format_hint = ctk.CTkLabel(fmt_row, text="", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12))
+        self.lbl_gpx_format_hint.pack(side="left")
+        help_button(opt, "gpx_merge").grid(row=0, column=2, padx=(0, 10), pady=(8, 4), sticky="e")
+        self.lbl_gpx_format_desc = ctk.CTkLabel(opt, text="", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12),
+                                                anchor="w", justify="left", wraplength=900)
+        self.lbl_gpx_format_desc.grid(row=1, column=1, columnspan=2, padx=10, pady=(0, 6), sticky="w")
+
+        self.lbl_gpx_types = ctk.CTkLabel(opt, text=tr("Cache types:"), font=ctk.CTkFont(weight="bold"))
+        self.lbl_gpx_types.grid(row=2, column=0, padx=10, pady=(4, 8), sticky="nw")
+        self.filter_bar_gpx = CacheTypeFilterBar(opt, self.config.gpx_merge.filters, on_change=self._on_gpx_filter_changed)
+        self.filter_bar_gpx.grid(row=2, column=1, columnspan=2, padx=10, pady=(0, 8), sticky="w")
+
+        ctk.CTkLabel(opt, text=tr("Save as:"), font=ctk.CTkFont(weight="bold")).grid(
+            row=3, column=0, padx=10, pady=(4, 10), sticky="w")
+        out_row = ctk.CTkFrame(opt, fg_color="transparent")
+        out_row.grid(row=3, column=1, columnspan=2, padx=10, pady=(4, 10), sticky="ew")
+        self.entry_gpx_output = ctk.CTkEntry(out_row, placeholder_text=tr("Where the merged file is saved..."))
+        self.entry_gpx_output.pack(side="left", fill="x", expand=True)
+        if self.config.gpx_merge.output_path:
+            self.entry_gpx_output.insert(0, self.config.gpx_merge.output_path)
+        self.entry_gpx_output.bind("<FocusOut>", lambda _e: self._save_gpx_output_path())
+        self.entry_gpx_output.bind("<Return>", lambda _e: self._save_gpx_output_path())
+        ctk.CTkButton(out_row, text=tr("Browse"), width=90, command=self._gpx_browse_output).pack(side="left", padx=(8, 0))
+
+        # Summary (what is loaded)
+        self.lbl_gpx_files = ctk.CTkLabel(self.tab_gpx, text=tr("No files loaded."), font=ctk.CTkFont(size=13),
+                                          text_color=theme.TEXT_MUTED)
+        self.lbl_gpx_files.pack(anchor="w", padx=10, pady=(6, 4))
+
+        # Controls
+        act = ctk.CTkFrame(self.tab_gpx, fg_color="transparent")
+        act.pack(fill="x", pady=8, padx=6)
+        self.btn_gpx_merge = ctk.CTkButton(act, text=tr("Merge"), height=36, font=ctk.CTkFont(weight="bold"),
+                                           fg_color=theme.ACCENT_GREEN, hover_color=theme.ACCENT_GREEN_HOVER,
+                                           command=self._gpx_run_merge)
+        self.btn_gpx_merge.pack(side="left", padx=6)
+        self.lbl_gpx_result = ctk.CTkLabel(act, text="", text_color=theme.TEXT_MUTED, anchor="w", justify="left")
+        self.lbl_gpx_result.pack(side="left", padx=12)
+        self._refresh_gpx_format()
+
+    def _on_gpx_filter_changed(self):
+        self.filter_bar_gpx.refresh()
+        self.config_mgr.save()
+
+    def _gpx_format(self) -> str:
+        """The output format: picked now, else the saved default, else the one most of the loaded files have."""
+        if self._gpx_manual_format in gpx_merge.FORMATS:
+            return self._gpx_manual_format
+        if self.config.gpx_merge.default_format in gpx_merge.FORMATS:
+            return self.config.gpx_merge.default_format
+        return gpx_merge.most_common_format(self.gpx_merge_files)
+
+    @staticmethod
+    def _gpx_format_description(fmt: str) -> str:
+        if fmt == "full":
+            return tr("FULL: everything the database has - original coordinates on the cache, the final (with the note) as an additional waypoint.")
+        if fmt == "uni":
+            return tr("UNI: cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.")
+        if fmt == "garmin":
+            return tr("Garmin: for loading straight into a GPS - one waypoint per cache at the final coordinates, the note in the short description.")
+        if fmt == "geoget":
+            return tr("GeoGet: for further work in GeoGet - the cache itself without coordinates, the final as an additional waypoint (prefix FZ).")
+        if fmt == "cachly":
+            return tr("Cachly: for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).")
+        return tr("GSAK: for further work in GSAK - final coordinates on the cache, the original ones and the note in GSAK fields.")
+
+    def _refresh_gpx_format(self):
+        fmt = self._gpx_format()
+        self.combo_gpx_format.set(gpx_merge.FORMAT_LABELS[fmt])
+        self.lbl_gpx_format_desc.configure(text=self._gpx_format_description(fmt))
+        if self._gpx_manual_format:
+            hint = ""
+        elif self.config.gpx_merge.default_format:
+            hint = tr("your default")
+        elif self.gpx_merge_files:
+            hint = tr("most of the files are in this format")
+        else:
+            hint = ""
+        self.lbl_gpx_format_hint.configure(text=hint)
+
+    def _on_gpx_format_picked(self, label: str):
+        fmt = next((f for f in gpx_merge.FORMATS if gpx_merge.FORMAT_LABELS[f] == label), None)
+        if not fmt:
+            return
+        self._gpx_manual_format = fmt
+        if self.var_gpx_default.get():
+            self.config.gpx_merge.default_format = fmt
+            self.config_mgr.save()
+        self._refresh_gpx_format()
+
+    def _on_gpx_default_toggled(self):
+        self.config.gpx_merge.default_format = self._gpx_format() if self.var_gpx_default.get() else ""
+        self.config_mgr.save()
+        if not self.var_gpx_default.get():
+            self._gpx_manual_format = None
+        self._refresh_gpx_format()
+
+    def _gpx_add_paths(self, paths: List[str]):
+        for path in paths:
+            if path and path not in self.gpx_merge_files and os.path.isfile(path):
+                self.gpx_merge_files.append(path)
+                self._gpx_formats[path] = gpx_merge.detect_format(path)
+        self._refresh_gpx_files()
+
+    def _gpx_add_files(self):
+        initial = self.config.last_browse_dir or self.config.folder_path or os.path.expanduser("~")
+        files = filedialog.askopenfilenames(
+            title=tr("Select GPX file(s)"), filetypes=[(tr("GPX files"), "*.gpx"), (tr("All files"), "*.*")],
+            initialdir=initial if os.path.isdir(initial) else os.path.expanduser("~"))
+        if files:
+            self.config.last_browse_dir = os.path.dirname(files[0])
+            self.config_mgr.save()
+            self._gpx_add_paths(list(files))
+
+    def _gpx_clear(self):
+        self.gpx_merge_files.clear()
+        self._gpx_formats.clear()
+        self._refresh_gpx_files()
+
+    def _refresh_gpx_files(self):
+        n = len(self.gpx_merge_files)
+        shown = ""
+        if n == 1:
+            shown = self.gpx_merge_files[0]
+        elif n > 1:
+            names = ", ".join(os.path.basename(f) for f in self.gpx_merge_files[:2])
+            shown = f"[{n} files] {names}{'...' if n > 2 else ''}"
+        self.entry_gpx_source.delete(0, "end")
+        if shown:
+            self.entry_gpx_source.insert(0, shown)
+        if n:
+            counts: Dict[str, int] = {}
+            for path in self.gpx_merge_files:
+                label = gpx_merge.FORMAT_LABELS[self._gpx_formats.get(path, "full")]
+                counts[label] = counts.get(label, 0) + 1
+            text = tr("{count} file(s) loaded.", count=n) + " " + ", ".join(f"{k} ×{v}" for k, v in counts.items())
+        else:
+            text = tr("No files loaded.")
+        self.lbl_gpx_files.configure(text=text)
+        self._refresh_gpx_format()
+
+    def _gpx_read_entry(self):
+        """Paths typed or pasted into the source box (files or folders, separated by ';') replace the list."""
+        raw = self.entry_gpx_source.get().strip()
+        if not raw or raw.startswith("[") or raw in self.gpx_merge_files:
+            return
+        paths: List[str] = []
+        for part in (p.strip().strip('"') for p in raw.split(";")):
+            if os.path.isdir(part):
+                paths += sorted(os.path.join(part, n) for n in os.listdir(part) if n.lower().endswith(".gpx"))
+            elif os.path.isfile(part):
+                paths.append(part)
+        if not paths:
+            self.lbl_gpx_files.configure(text=tr("No files selected or path not found."), text_color=theme.ACCENT_RED)
+            return
+        self.lbl_gpx_files.configure(text_color=theme.TEXT_MUTED)
+        self._gpx_clear()
+        self._gpx_add_paths(paths)
+
+    def _save_gpx_output_path(self):
+        path = self.entry_gpx_output.get().strip()
+        if path != self.config.gpx_merge.output_path:
+            self.config.gpx_merge.output_path = path
+            self.config_mgr.save()
+
+    def _gpx_suggested_name(self) -> str:
+        """Name offered in the 'Save as' dialog: <name of the last output>_<FORMAT>, without the extension (the dialog adds
+        .gpx itself - with the extension here macOS showed it twice)."""
+        stem = os.path.splitext(os.path.basename(self.entry_gpx_output.get().strip()))[0] or "merged"
+        for f in gpx_merge.FORMATS:                              # not _FULL_GARMIN after two merges in a row
+            suffix = "_" + gpx_merge.FORMAT_LABELS[f].upper()
+            if stem.upper().endswith(suffix) and len(stem) > len(suffix):
+                stem = stem[:-len(suffix)]
+                break
+        return f"{stem}_{gpx_merge.FORMAT_LABELS[self._gpx_format()].upper()}"
+
+    def _gpx_browse_output(self):
+        current = self.entry_gpx_output.get().strip()
+        start_dir = os.path.dirname(current) if current else (self.config.last_browse_dir or os.path.expanduser("~"))
+        path = filedialog.asksaveasfilename(
+            title=tr("Save the merged file as"), defaultextension=".gpx", filetypes=[(tr("GPX files"), "*.gpx")],
+            initialdir=start_dir if os.path.isdir(start_dir) else os.path.expanduser("~"),
+            initialfile=self._gpx_suggested_name())
+        if path:
+            self.entry_gpx_output.delete(0, "end")
+            self.entry_gpx_output.insert(0, path)
+            self._save_gpx_output_path()
+
+    def _gpx_run_merge(self):
+        if self._gpx_merging:
+            return
+        self._gpx_read_entry()
+        self._save_gpx_output_path()
+        output = self.entry_gpx_output.get().strip()
+        if not self.gpx_merge_files:
+            messagebox.showwarning(tr("Merge GPX"), tr("Add the GPX files to merge first."), parent=self.root)
+            return
+        if not output:
+            messagebox.showwarning(tr("Merge GPX"), tr("Choose where to save the merged file."), parent=self.root)
+            return
+        if os.path.exists(output) and not messagebox.askyesno(
+                tr("Merge GPX"), tr("The file already exists:\n{path}\nOverwrite it?", path=output), parent=self.root):
+            return
+        fmt, files = self._gpx_format(), list(self.gpx_merge_files)
+        excluded = list(self.config.gpx_merge.filters.excluded_types)   # snapshot for this run
+        self._gpx_merging = True
+        self.btn_gpx_merge.configure(state="disabled")
+        self.lbl_gpx_result.configure(text=tr("Merging..."), text_color=theme.TEXT_MUTED)
+
+        def worker():
+            try:
+                res = gpx_merge.merge_gpx_files(files, output, fmt, log=self.log, excluded_types=excluded)
+                self.root.after(0, lambda: self._gpx_merge_done(res, None))
+            except Exception as exc:
+                self.root.after(0, lambda e=str(exc): self._gpx_merge_done(None, e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _gpx_merge_done(self, res, error: Optional[str]):
+        self._gpx_merging = False
+        self.btn_gpx_merge.configure(state="normal")
+        if error or res is None:
+            self.lbl_gpx_result.configure(text=error or "", text_color=theme.ACCENT_RED)
+            self.log(f"GPX merge failed: {error}", "warning")
+            return
+        text = tr("Saved {count} caches from {files} file(s) to {path}.", count=res.waypoints_written, files=res.files,
+                  path=res.output_path)
+        if res.duplicates:
+            text += " " + tr("{count} duplicate(s) merged.", count=res.duplicates)
+        if res.filtered_out:
+            text += " " + tr("{count} omitted by the cache type filter.", count=res.filtered_out)
+        if res.skipped_files:
+            text += " " + tr("{count} file(s) could not be read.", count=len(res.skipped_files))
+        self.lbl_gpx_result.configure(text=text, text_color=theme.ACCENT_GREEN)
+        self.log(f"GPX merge: {text}", "success")
+        if res.warnings:
+            # the user must know what the chosen format could not hold
+            messagebox.showwarning(
+                tr("Merge GPX"),
+                tr("Saved, but the {format} format cannot hold everything:", format=gpx_merge.FORMAT_LABELS[res.fmt])
+                + "\n\n" + "\n".join(f"• {tr(text, **values)}" for text, values in res.warning_data), parent=self.root)
+
+    def _resolve_copy_list(self, name: str) -> Optional[Tuple[str, str]]:
+        """(reference code, name) of the bookmark list to copy to; offers to create it when it does not exist yet.
+        None = do not start (not found and not created)."""
+        self.root.config(cursor="watch")
+        self.root.update_idletasks()
+        try:
+            found = self.client.find_list_by_name(name)
+            if found:
+                return found["referenceCode"], found["name"]
+        finally:
+            self.root.config(cursor="")
+        if not messagebox.askyesno(
+                tr("Copy to a list"),
+                tr("You have no bookmark list named '{name}'. Create it now?", name=name), parent=self.root):
+            return None
+        ok, msg, ref = self.client.create_list(name)
+        self.log(msg, "success" if ok else "error")
+        if not ok or not ref:
+            messagebox.showerror(tr("Copy to a list"), msg, parent=self.root)
+            return None
+        return ref, name
+
+    def _refresh_ignore_copy_widgets(self):
+        """The list button (named after the chosen list) is shown only while the copy option is ticked."""
+        if self.var_ignore_copy.get() and self.config.ignore_copy_list_name:
+            self.btn_ignore_copy_list.configure(text=self.config.ignore_copy_list_name)
+            if not self.btn_ignore_copy_list.winfo_manager():
+                self.btn_ignore_copy_list.pack(side="left", padx=(0, 6))
+        else:
+            self.btn_ignore_copy_list.pack_forget()
+
+    def _on_ignore_empty_source_changed(self):
+        self.config.ignore_empty_source = bool(self.var_empty_source_list.get())
+        self.config_mgr.save()
+
+    def _window_alive(self) -> bool:
+        try:
+            return bool(self.root.winfo_exists())
+        except Exception:
+            return False
+
+    def _on_ignore_copy_toggled(self):
+        if self.var_ignore_copy.get() and not self.config.ignore_copy_list_name and not self._ask_ignore_copy_list():
+            if not self._window_alive():          # the window was closed while the question was open
+                return
+            self.var_ignore_copy.set(False)
+        self.config.ignore_copy_enabled = bool(self.var_ignore_copy.get())
+        self.config_mgr.save()
+        self._refresh_ignore_copy_widgets()
+
+    def _ask_ignore_copy_list(self) -> bool:
+        """Choose one of your bookmark lists (drop-down) or create a new one; the name is remembered.
+        False when the question was cancelled."""
+        lists: List[Dict[str, Any]] = []
+        if self.client is not None:
+            self.root.config(cursor="watch")
+            self.root.update_idletasks()
+            try:
+                lists = self.client.get_user_lists()
+            except Exception:
+                lists = []
+            finally:
+                self.root.config(cursor="")
+        dialog = ListPickerDialog(
+            self.root, lists, current=self.config.ignore_copy_list_name,
+            prompt=tr("Bookmark list to copy the caches to before they leave the source list:"))
+        picked = dialog.ask()
+        if not picked or not self._window_alive():
+            return False
+        kind, name = picked
+        if kind == "new":
+            ok, msg, _ref = self.client.create_list(name) if self.client is not None else (False, "Not logged in.", None)
+            self.log(msg, "success" if ok else "error")
+            if not ok:
+                messagebox.showerror(tr("Copy to a list"), msg, parent=self.root)
+                return False
+        self.config.ignore_copy_list_name = name
+        self.config_mgr.save()
+        self._refresh_ignore_copy_widgets()
+        return True
 
     # --------------------------------------------------------------------------
     # Tab 5: Config & Accounts (Visual Settings Editor)
@@ -1250,6 +1652,7 @@ class UltimateApp:
 
         # 00. Appearance & language (first thing in Settings)
         self._build_appearance_section(scroll)
+        self._build_features_section(scroll)
 
         # 0. Application Updates Section
         self.updates_sec = ctk.CTkFrame(scroll)
@@ -1455,12 +1858,13 @@ class UltimateApp:
         ai_sec = ctk.CTkFrame(scroll)
         ai_sec.pack(fill="x", pady=6, padx=6)
         section_header(ai_sec, tr("AI Assistant (EarthCache / Virtual Answers)"), "ai", pady=(10, 2))
-        self.var_ai_enabled = ctk.BooleanVar(value=self.config.ai_features)
-        ctk.CTkCheckBox(ai_sec, text=tr("Enable AI (answer drafting with an AI assistant)"), variable=self.var_ai_enabled,
-                        command=self._on_toggle_ai_features).pack(anchor="w", padx=14, pady=(2, 6))
+        self.lbl_ai_off = ctk.CTkLabel(ai_sec, text=tr("AI functions are switched off (see Features above)."),
+                                       text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12))
         self.ai_body = ctk.CTkFrame(ai_sec, fg_color="transparent")
         if self.config.ai_features:
             self.ai_body.pack(fill="x")
+        else:
+            self.lbl_ai_off.pack(anchor="w", padx=14, pady=(2, 10))
 
         lbl_ai_intro = ctk.CTkLabel(
             self.ai_body,
@@ -1698,6 +2102,12 @@ class UltimateApp:
         self.seg_theme.set(tr(dict(self._THEME_CHOICES)[current_theme]))
         self.seg_theme.grid(row=1, column=1, padx=6, pady=6, sticky="w")
 
+        ctk.CTkLabel(grid, text=tr("Interface size:"), font=ctk.CTkFont(weight="bold")).grid(row=2, column=0, padx=6, pady=6, sticky="w")
+        self.combo_scale = ctk.CTkComboBox(grid, values=[self._scale_label(v) for v in UI_SCALES], width=110, state="readonly",
+                                           command=self._on_appearance_changed)
+        self.combo_scale.set(self._scale_label(self._applied_scale))
+        self.combo_scale.grid(row=2, column=1, padx=6, pady=6, sticky="w")
+
         # shown only after something was changed
         self.restart_row = ctk.CTkFrame(sec, fg_color="transparent")
         ctk.CTkLabel(self.restart_row, text=tr("The change is applied after restarting the app."),
@@ -1706,14 +2116,59 @@ class UltimateApp:
                       command=self._restart_now).pack(side="left")
         ctk.CTkFrame(sec, height=6, fg_color="transparent").pack()
 
+    def _build_features_section(self, parent):
+        """Switches that hide parts of the app nobody needs every day."""
+        sec = ctk.CTkFrame(parent)
+        sec.pack(fill="x", pady=6, padx=6)
+        section_header(sec, tr("Features"), "features")
+        self.var_ai_enabled = ctk.BooleanVar(value=self.config.ai_features)
+        ctk.CTkCheckBox(sec, text=tr("Enable AI (answer drafting with an AI assistant)"), variable=self.var_ai_enabled,
+                        command=self._on_toggle_ai_features).pack(anchor="w", padx=14, pady=(2, 6))
+        self.var_show_archived_option = ctk.BooleanVar(value=self.config.show_archived_option)
+        ctk.CTkCheckBox(sec, text=tr("Offer the choice to upload coordinates of archived caches too"),
+                        variable=self.var_show_archived_option,
+                        command=self._on_show_archived_option_changed).pack(anchor="w", padx=14, pady=6)
+        self.var_console_auto_hide = ctk.BooleanVar(value=self.config.gui.console_auto_hide_in_settings)
+        ctk.CTkCheckBox(sec, text=tr("Hide the console automatically while the settings are open"),
+                        variable=self.var_console_auto_hide,
+                        command=self._on_console_auto_hide_changed).pack(anchor="w", padx=14, pady=(6, 12))
+
+    def _on_show_archived_option_changed(self):
+        self.config.show_archived_option = bool(self.var_show_archived_option.get())
+        self.config_mgr.save()
+        self._apply_archived_option_visibility()
+        self._apply_coords_filters()
+
+    def _apply_archived_option_visibility(self):
+        """The "Omit archived" row of the coordinate upload exists only when the user asked for the choice."""
+        if self.config.show_archived_option:
+            self.lbl_coords_status.grid()
+            self.chk_coords_skip_archived.grid()
+            self.var_coords_skip_archived.set(self.config.coords_skip_archived)
+        else:
+            self.lbl_coords_status.grid_remove()
+            self.chk_coords_skip_archived.grid_remove()
+
+    def _on_console_auto_hide_changed(self):
+        self.config.gui.console_auto_hide_in_settings = bool(self.var_console_auto_hide.get())
+        self.config_mgr.save()
+        if self._settings_visible:
+            self._apply_console_for_settings(True)
+
+    @staticmethod
+    def _scale_label(value: float) -> str:
+        return f"{round(value * 100)} %"
+
     def _on_appearance_changed(self, _choice=None):
         lang_code = next((c for c, n in self._lang_names.items() if n == self.combo_language.get()), self.language)
         picked = src(self.seg_theme.get())
         theme_code = next((c for c, label in self._THEME_CHOICES if label == picked), "dark")
+        scale = clamp_ui_scale(self.combo_scale.get())
         self.config.gui.language = lang_code
         self.config.gui.theme = theme_code
+        self.config.gui.ui_scale = scale
         self.config_mgr.save()
-        changed = lang_code != self.language or theme_code != self._applied_theme
+        changed = lang_code != self.language or theme_code != self._applied_theme or scale != self._applied_scale
         if changed:
             self.restart_row.pack(anchor="w", padx=12, pady=(0, 4), before=self.restart_row.master.winfo_children()[-1])
         else:
@@ -1873,9 +2328,17 @@ class UltimateApp:
     # --------------------------------------------------------------------------
 
     def _build_bottom_panel(self):
+        # Fold / unfold arrow along the very top of the console panel (▼ = open, click to fold it away; ▲ = folded)
+        self.console_toggle = ctk.CTkButton(
+            self.bottom_frame, text="▼", height=18, corner_radius=6, fg_color="transparent", hover_color=theme.CARD_BORDER,
+            text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=11), command=self._toggle_console)
+        self.console_toggle.pack(fill="x", padx=10, pady=(2, 0))
+        body = self.console_body = ctk.CTkFrame(self.bottom_frame, fg_color="transparent")
+        body.pack(fill="both", expand=True)
+
         # Progress status line
-        prog_info_frame = ctk.CTkFrame(self.bottom_frame, fg_color="transparent")
-        prog_info_frame.pack(fill="x", padx=10, pady=(6, 2))
+        prog_info_frame = ctk.CTkFrame(body, fg_color="transparent")
+        prog_info_frame.pack(fill="x", padx=10, pady=(2, 2))
 
         self.lbl_progress_text = ctk.CTkLabel(prog_info_frame, text=tr("Ready"), font=ctk.CTkFont(weight="bold"))
         self.lbl_progress_text.pack(side="left")
@@ -1884,12 +2347,12 @@ class UltimateApp:
         self.lbl_eta.pack(side="right")
 
         # Progress bar
-        self.progress_bar = ctk.CTkProgressBar(self.bottom_frame, height=12)
+        self.progress_bar = ctk.CTkProgressBar(body, height=12)
         self.progress_bar.pack(fill="x", padx=10, pady=4)
         self.progress_bar.set(0)
 
         # Log Header
-        log_header = ctk.CTkFrame(self.bottom_frame, fg_color="transparent")
+        log_header = ctk.CTkFrame(body, fg_color="transparent")
         log_header.pack(fill="x", padx=10, pady=(4, 0))
 
         ctk.CTkLabel(log_header, text=tr("Live output console:"), font=ctk.CTkFont(size=12, weight="bold")).pack(side="left")
@@ -1897,8 +2360,84 @@ class UltimateApp:
         ctk.CTkButton(log_header, text=tr("Export log"), width=75, height=20, command=self._export_console).pack(side="right", padx=4)
 
         # Text Console
-        self.txt_console = ctk.CTkTextbox(self.bottom_frame, height=125, font=("Courier", 12), wrap="word")
+        self.txt_console = ctk.CTkTextbox(body, height=90, font=("Courier", 12), wrap="word")
         self.txt_console.pack(fill="both", expand=True, padx=10, pady=(4, 8))
+
+    def _toggle_console(self):
+        self._set_console_collapsed(not self.console_collapsed)
+
+    def _set_console_collapsed(self, collapsed: bool, save: bool = True):
+        """Fold the console away (only the arrow stays) or unfold it; the window keeps room for what is shown."""
+        self.console_collapsed = collapsed
+        if collapsed:
+            self.console_body.pack_forget()
+            self.console_toggle.configure(text="▲")
+        else:
+            self.console_body.pack(fill="both", expand=True)
+            self.console_toggle.configure(text="▼")
+        if save and self.config.gui.console_collapsed != collapsed:
+            self.config.gui.console_collapsed = collapsed
+            self.config_mgr.save()
+        self._apply_min_size(grow=not collapsed)
+
+    def _window_scale(self) -> float:
+        try:
+            return float(self.root._get_window_scaling())
+        except Exception:
+            return 1.0
+
+    # window paddings around the tabs and the console: tabs (10 + 5), console (5 + 12), unscaled
+    _WINDOW_PADDING_H = 10 + 5 + 5 + 12 + 56      # + room for the banner that appears above Start (resume / answers)
+    _WINDOW_PADDING_W = 14 * 2
+    _CONSOLE_SQUEEZE = 40            # px the log box may shrink below its natural height (90 -> 50)
+    _BANNER_ROOM = 56
+
+    def _needed_window_size(self) -> Tuple[int, int]:
+        """Smallest window (unscaled units) that shows the header, the tabs and - unless folded - the console in full."""
+        self.root.update_idletasks()
+        s = self._window_scale()
+        console = self.bottom_frame.winfo_reqheight()
+        if not self.console_collapsed:
+            console -= int(self._CONSOLE_SQUEEZE * s)        # the log box may be squeezed, but not the lines below
+        h = (self.header_frame.winfo_reqheight() + self.tabview.winfo_reqheight() + console) / s
+        w = self.tabview.winfo_reqwidth() / s + self._WINDOW_PADDING_W
+        return int(w), int(h + self._WINDOW_PADDING_H)
+
+    def _apply_min_size(self, grow: bool = False):
+        """Minimum window size for the console state (never smaller than what the tabs and the console need, but also
+        never bigger than the screen); with grow, a window that is too small is enlarged at once - the console was
+        just unfolded, so it must fit."""
+        w, h = self._needed_window_size()
+        w, h = min(w, self._fit_w), min(h, self._fit_h)
+        self._min_size = (w, h)
+        self.root.minsize(w, h)
+        if grow:
+            self._grow_to_min()
+            self.root.after(60, self._grow_to_min)       # the layout settles after the console was packed
+
+    def _grow_to_min(self):
+        if not self.root.winfo_ismapped():
+            return
+        try:
+            w, h = self._min_size
+            s = self._window_scale()
+            cur_w, cur_h = self.root.winfo_width() / s, self.root.winfo_height() / s
+            if cur_w < w - 1 or cur_h < h - 1:
+                self.root.geometry(f"{int(max(cur_w, w))}x{int(max(cur_h, h))}")
+        except Exception:
+            pass
+
+    def _apply_console_for_settings(self, settings_open: bool):
+        """"Hide the console while the settings are open" - folds it for the settings page and restores it afterwards."""
+        if settings_open and self.config.gui.console_auto_hide_in_settings:
+            if self._console_before_settings is None:
+                self._console_before_settings = self.console_collapsed
+            if not self.console_collapsed:
+                self._set_console_collapsed(True, save=False)
+        elif self._console_before_settings is not None:
+            was_collapsed, self._console_before_settings = self._console_before_settings, None
+            if self.console_collapsed != was_collapsed:
+                self._set_console_collapsed(was_collapsed, save=False)
 
     # --------------------------------------------------------------------------
     # Logging & Console Helpers
@@ -1927,11 +2466,14 @@ class UltimateApp:
             return
         chunk = "".join(lines)
         try:
+            # follow the output only while the view is at the end: someone who scrolled up to read keeps the place
+            at_end = self.txt_console.yview()[1] >= 0.999
             self.txt_console.insert("end", chunk)
             line_count = int(self.txt_console.index('end-1c').split('.')[0])
             if line_count > 2500:
                 self.txt_console.delete("1.0", f"{line_count - 2000}.0")
-            self.txt_console.see("end")
+            if at_end:
+                self.txt_console.see("end")
         except Exception:
             pass
 
@@ -2140,7 +2682,7 @@ class UltimateApp:
             waypoints = [w for w in waypoints if not f_cfg.is_excluded(w.cache_type)]
             by_type = len(parsed) - len(waypoints)
         archived = 0
-        if self.config.coords_skip_archived:
+        if self.config.skip_archived:
             waypoints, archived = omit_archived(waypoints)
         self.loaded_waypoints = waypoints
 
@@ -2149,6 +2691,9 @@ class UltimateApp:
             parts.append(f"{by_type} omitted by filter")
         if archived:
             parts.append(f"{archived} archived omitted")
+        several_finals = sum(1 for w in waypoints if getattr(w, "extra_finals", None))
+        if several_finals:
+            parts.append(f"{several_finals} with several finals: the others go into the note")
         filter_msg = f" ({', '.join(parts)})" if parts else ""
 
         count = len(waypoints)
@@ -2336,7 +2881,7 @@ class UltimateApp:
                 return
             mode = self.coords_mode_var.get()
             source_path = self.coords_path_entry.get().strip()
-            skip_archived = bool(self.config.coords_skip_archived)
+            skip_archived = bool(self.config.skip_archived)
             waypoints = list(self.loaded_waypoints)      # snapshot: loading another file meanwhile must not change this run
             if skip_archived:
                 waypoints = omit_archived(waypoints)[0]
@@ -2587,16 +3132,6 @@ class UltimateApp:
 
         btn_refresh = ctk.CTkButton(list_row, text=tr("Refresh"), width=75, height=32)
         btn_refresh.pack(side="left")
-
-        # Optional checkbox for emptying list on ignore
-        if target == "ignore":
-            chk_empty = ctk.CTkCheckBox(
-                pad_frame,
-                text=tr("Empty list after ignoring (remove items from list)"),
-                font=ctk.CTkFont(size=12),
-                variable=self.var_empty_source_list
-            )
-            chk_empty.pack(anchor="w", pady=(4, 4))
 
         # Status label
         lbl_status = ctk.CTkLabel(
@@ -3385,6 +3920,7 @@ class UltimateApp:
             codes = list(state.all_gccodes)
             source_list = state.settings.get("source_list") or None
             remove_from_list = bool(state.settings.get("remove_from_source_list"))
+            copy_list_name = str(state.settings.get("copy_to_list") or "")
             self.log(f"Resuming: {state.done_count} of {state.total_count} already done.", "info")
         else:
             raw = self.txt_ignore_codes.get("1.0", "end").strip()
@@ -3401,8 +3937,12 @@ class UltimateApp:
             extras = self._extra_accounts(self.picker_ignore_accounts)
             remove_from_list = self.var_empty_source_list.get() if ignoring else False
             source_list = self.ignore_source_list_code if ignoring else None
+            copy_list_name = (self.config.ignore_copy_list_name
+                              if ignoring and self.var_ignore_copy.get() else "")
             if ignoring:
                 confirm_extra = f"\n(Items will also be removed from list {source_list})" if remove_from_list and source_list else ""
+                if copy_list_name:
+                    confirm_extra += f"\n(and copied to your list '{copy_list_name}'" + (" first)" if remove_from_list and source_list else ")")
                 confirm_extra += self._accounts_confirm_text(extras)
                 question = tr("Add {count} caches to Ignore list?{confirm_extra}", count=len(codes), confirm_extra=confirm_extra)
             else:
@@ -3410,16 +3950,27 @@ class UltimateApp:
             if not messagebox.askyesno(tr("Confirm"), question, parent=self.root):
                 return
 
+        copy_list_info = None            # (reference code, name) of the list the caches are copied to
+        if copy_list_name:
+            copy_list_info = self._resolve_copy_list(copy_list_name)
+            if copy_list_info is None:
+                return
+
         title = "Ignore list" if ignoring else "Un-ignore list"
         session = RunSession(
             self.checkpoint_mgr, kind, codes, [active] + [a.username for a in extras],
-            {"source_list": source_list, "remove_from_source_list": remove_from_list}, resume=resume)
+            {"source_list": source_list, "remove_from_source_list": remove_from_list, "copy_to_list": copy_list_name},
+            resume=resume)
         self._begin_run(title)
         getattr(self, f"frame_resume_{kind}").pack_forget()
         logger = CacheLogger(self.client, self.safety)
 
         def worker():
             try:
+                copy_list_ref = copy_list_info[0] if copy_list_info else None
+                if copy_list_info:
+                    self.log(f"Caches are copied to your list '{copy_list_info[1]}' ({copy_list_ref}) before anything else is done with them.", "info")
+
                 def run_one(client, username, is_primary, handle):
                     lg = logger if is_primary else CacheLogger(client, self.safety)
                     if not ignoring:
@@ -3430,7 +3981,8 @@ class UltimateApp:
                         on_log=self.log,
                         source_list_code=source_list if is_primary else None,
                         remove_from_source_list=remove_from_list and is_primary,
-                        checkpoint=handle
+                        checkpoint=handle,
+                        copy_to_list_code=copy_list_ref if is_primary else None
                     )
                 res = run_on_accounts(self.client, active, extras, self.safety, run_one, self.log,
                                       item_count=len(codes), session=session)
@@ -4583,11 +5135,13 @@ class UltimateApp:
         answer window. The assistants stay saved."""
         self.config.ai_features = bool(self.var_ai_enabled.get())
         if self.config.ai_features:
+            self.lbl_ai_off.pack_forget()
             self.ai_body.pack(fill="x")
             self._refresh_ai_profiles_view()
             self._update_ai_hint()
         else:
             self.ai_body.pack_forget()
+            self.lbl_ai_off.pack(anchor="w", padx=14, pady=(2, 10))
         self._refresh_answer_templates_view()
         self.config_mgr.save()
         self.log("AI functions enabled." if self.config.ai_features else "AI functions disabled.", "info")
@@ -4834,12 +5388,52 @@ class UltimateApp:
         # Reveal it from inside the running loop instead, and re-check once in case the first attempt lost the race.
         self.root.after(10, self._reveal_window)
         self.root.after(1500, self._reveal_window)
+        # the first size estimate was made while the window was hidden: measure again once it is laid out
+        self.root.after(250, lambda: self._apply_min_size(grow=True))
         self.selftest_exit_code: Optional[int] = None
         if os.environ.get("GC_AUTOLOGGER_SELFTEST"):
             self.root.after(3000, self._selftest)
+        else:
+            self.root.after(900, self._maybe_show_whats_new)
         self.root.mainloop()
         if self.selftest_exit_code is not None:
             sys.exit(self.selftest_exit_code)
+
+    def _maybe_show_whats_new(self):
+        """After an update (the version differs from the one seen last) show what is new, once."""
+        try:
+            last = self.config.last_seen_version
+            if last == APP_VERSION:
+                return
+            self.config.last_seen_version = APP_VERSION
+            self.config_mgr.save()
+            if not last and not self.config.accounts:
+                return                                   # a fresh install has nothing new to read
+            notes = whats_new.notes_since(last, APP_VERSION, self.language)
+            if notes:
+                self._show_whats_new(notes)
+        except Exception as exc:                         # the news window must never get in the way of the app
+            self.log(f"Could not show the news window: {exc}", "warning")
+
+    def _show_whats_new(self, notes: List[Tuple[str, List[str]]]):
+        win = ctk.CTkToplevel(self.root)
+        win.title(tr("What's new"))
+        win.geometry("560x460")
+        win.transient(self.root)
+        self.whats_new_window = win
+        ctk.CTkLabel(win, text=tr("Updated to version {version}", version=APP_VERSION),
+                     font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", padx=18, pady=(16, 6))
+        box = ctk.CTkTextbox(win, wrap="word", font=ctk.CTkFont(size=13))
+        box.pack(fill="both", expand=True, padx=18, pady=6)
+        for idx, (version, bullets) in enumerate(notes):
+            if len(notes) > 1:
+                box.insert("end", ("\n" if idx else "") + f"v{version}\n")
+            for line in bullets:
+                box.insert("end", f"•  {line}\n")
+        box.configure(state="disabled")
+        ctk.CTkButton(win, text=tr("Got it"), width=110, command=win.destroy).pack(pady=(6, 14))
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.after(150, lambda: win.winfo_exists() and win.lift())
 
     def _selftest(self):
         """CI smoke test of the built exe (GC_AUTOLOGGER_SELFTEST=<result file> or 1): the window must really be on screen,
@@ -4856,7 +5450,7 @@ class UltimateApp:
                 problems.append("main window is not visible (withdrawn)")
             if self.root.winfo_width() < 400 or self.root.winfo_height() < 300:
                 problems.append(f"main window has a strange size {checks['size']}")
-            tabs = (self.TAB_LOGGER, self.TAB_COORDS, self.TAB_IGNORE)
+            tabs = (self.TAB_LOGGER, self.TAB_IGNORE, self.TAB_COORDS, self.TAB_GPX)
             for tab in tabs:
                 self.tabview.set(tab)
                 self.root.update()

@@ -1,7 +1,7 @@
 """
 Detects whether the optional Playwright browser fallback can work on this machine.
 
-The fallback (CAPTCHA login, Copy user with password when direct HTTP fails) needs the `playwright`
+The fallback (CAPTCHA login) needs the `playwright`
 package AND a downloaded Chromium (`playwright install chromium`). The Windows exe does not bundle
 either, so these features report a clear reason instead of a raw Playwright traceback.
 """

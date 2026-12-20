@@ -8,7 +8,7 @@ import os
 import re
 import html
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Optional, Dict, Any, Tuple
 
@@ -24,6 +24,7 @@ class WaypointItem:
     source_file: str = ""
     note: str = ""
     archived: bool = False        # the file says the cache is archived (GSAK / Groundspeak: archived="True")
+    extra_finals: List[Tuple[float, float, str]] = field(default_factory=list)   # further finals: (lat, lon, comment)
 
     def __repr__(self) -> str:
         note_info = f", note='{self.note[:20]}...'" if self.note else ""
@@ -40,6 +41,10 @@ def clean_note_text(text: Optional[str]) -> str:
     # Strip remaining HTML tags
     cleaned = re.sub(r'<[^>]+>', '', cleaned)
     cleaned = html.unescape(cleaned)
+    # Some exporters (geodeep.club inside CDATA) escape the text twice: "=&amp;gt;" arrives as "=&gt;" after XML parsing
+    # and as "=>" only after a second unescape; the same note in the GSAK flavour is already "=>".
+    if re.search(r"&(?:gt|lt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);", cleaned):
+        cleaned = html.unescape(cleaned)
     return cleaned.strip()
 
 
@@ -137,7 +142,7 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
     Supports exports from GSAK, Geoget, Garmin, UNI, FULL, and Cachly.
     """
     waypoints_map: Dict[str, WaypointItem] = {}
-    child_finals: Dict[str, WaypointItem] = {}
+    child_finals: Dict[str, List[WaypointItem]] = {}
     gc_metadata: Dict[str, Dict[str, str]] = {}
 
     try:
@@ -289,7 +294,7 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                         if child_note.upper() in ("FINAL LOCATION", "FINAL", "FINÁLKA"):
                             child_note = ""
 
-                    child_finals[derived_gc] = WaypointItem(
+                    child_finals.setdefault(derived_gc, []).append(WaypointItem(
                         gccode=derived_gc,
                         lat=lat,
                         lon=lon,
@@ -299,14 +304,21 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                         source_file=base_filename,
                         note=child_note,
                         archived=bool(meta.get("archived"))
-                    )
+                    ))
 
     # If a final child waypoint exists, prefer its coordinates and flag as modified
-    for gc_code, final_item in child_finals.items():
+    for gc_code, finals in child_finals.items():
+        # several finals: the one with a comment is the main one (else the last in the file); the others are kept
+        # in extra_finals so that they are not lost (they go into the personal note)
+        final_item = _pick_main_final(finals)
+        # a second final at the same place (a duplicate entry) is no information
+        final_item.extra_finals = [(f.lat, f.lon, f.note) for f in finals if f is not final_item
+                                   and (abs(f.lat - final_item.lat) > 1e-5 or abs(f.lon - final_item.lon) > 1e-5)]
         if gc_code in waypoints_map:
             waypoints_map[gc_code].lat = final_item.lat
             waypoints_map[gc_code].lon = final_item.lon
             waypoints_map[gc_code].is_modified_hint = True
+            waypoints_map[gc_code].extra_finals = final_item.extra_finals
             if not waypoints_map[gc_code].name or waypoints_map[gc_code].name == gc_code:
                 waypoints_map[gc_code].name = final_item.name
             # Propagate child note if primary note is empty
@@ -320,6 +332,43 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
         item for item in waypoints_map.values()
         if item.lat is not None and item.lon is not None and not (item.lat == 0.0 and item.lon == 0.0)
     ]
+
+
+_FINAL_BAD = re.compile(r"(final\s*(old|bad)|\b(old|bad|wrong|fake|failed|neproš\w*|špatn\w*|nefunguj\w*|nesedí|falsch)\b)", re.IGNORECASE)
+_FINAL_CHECKED = re.compile(r"\{\s*Kontrola\s+\d", re.IGNORECASE)
+
+
+def _pick_main_final(finals: List["WaypointItem"]) -> "WaypointItem":
+    """The final to upload when a cache has several. People keep their earlier tries as extra finals ("FinalOld",
+    "neprošla kontrola"), so: a final whose comment carries a passed check "{Kontrola dd.mm.yyyy}" is best, one that
+    its comment calls old / bad / failed is worst; among equals the last in the file (the newest) wins."""
+    def score(f: "WaypointItem") -> int:
+        note = f.note or ""
+        return (10 if _FINAL_CHECKED.search(note) else 0) - (10 if _FINAL_BAD.search(note.split("\n", 1)[0]) else 0)
+    best = max(score(f) for f in finals)
+    return [f for f in finals if score(f) == best][-1]
+
+
+def format_coords_dm(lat: float, lon: float) -> str:
+    """Coordinates the way geocachers write them: N 50° 40.919 E 014° 01.501."""
+    def part(value: float, pos: str, neg: str, deg_width: int) -> str:
+        hemi = pos if value >= 0 else neg
+        value = abs(value)
+        deg = int(value)
+        minutes = round((value - deg) * 60, 3)
+        if minutes >= 60:
+            deg, minutes = deg + 1, 0.0
+        return f"{hemi} {deg:0{deg_width}d}° {minutes:06.3f}"
+    return f"{part(lat, 'N', 'S', 2)} {part(lon, 'E', 'W', 3)}"
+
+
+def extra_finals_text(item: "WaypointItem") -> str:
+    """One line per further final of a cache ("Final 2: N 50° 40.919 E 014° 01.501 (comment)"); '' when there is none."""
+    lines = []
+    for n, (lat, lon, comment) in enumerate(item.extra_finals, 2):
+        comment = " ".join(comment.split())
+        lines.append(f"Final {n}: {format_coords_dm(lat, lon)}" + (f" ({comment})" if comment else ""))
+    return "\n".join(lines)
 
 
 def omit_archived(items: List[WaypointItem]) -> Tuple[List[WaypointItem], int]:

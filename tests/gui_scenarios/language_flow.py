@@ -37,6 +37,11 @@ def main(app):
     app._on_appearance_changed(); pump(app, 0.2)
     check(C.gui.language == lang and C.gui.theme == "dark", "switching back restores the saved values")
 
+    app.combo_scale.set("150 %"); app._on_appearance_changed(); pump(app, 0.2)
+    check(C.gui.ui_scale == 1.5 and bool(app.restart_row.winfo_ismapped()), "choosing a size is saved and asks for a restart")
+    app.combo_scale.set(app._scale_label(app._applied_scale)); app._on_appearance_changed(); pump(app, 0.2)
+    check(C.gui.ui_scale == app._applied_scale, "switching the size back restores the saved value")
+
     from gui import help as H
     H.show_help(app.combo_language, "send_answers"); pump(app, 0.3)
     check(H._open.get("win") is not None, "help window opens")

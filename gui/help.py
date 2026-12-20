@@ -20,7 +20,10 @@ HELP_TEXTS = {
         "Texts of the live output console, the README and anything you typed yourself (templates, prompts) "
         "stay as they are.\n\n"
         "Theme – Dark, Light, or System (follows the colour mode of your operating system).\n\n"
-        "Both settings are saved immediately and applied after the app is restarted (\"Restart now\" appears "
+        "Interface size – scales the whole window (text, buttons, spacing) from 75 % to 250 %. Useful on a small touch screen "
+        "(e.g. the app in Termux on a phone) or a very high resolution monitor. For scripted starts the environment "
+        "variable GC_AUTOLOGGER_SCALE=1.5 overrides the setting.\n\n"
+        "All settings are saved immediately and applied after the app is restarted (\"Restart now\" appears "
         "as soon as you change one).",
     ),
     "action_mode": (
@@ -131,7 +134,45 @@ HELP_TEXTS = {
         "Add codes by pasting them or importing a GPX / bookmark list, then Start. Caches that are "
         "already ignored are skipped without any request. \"Fetch ignored caches\" loads your current "
         "ignore list so you can un-ignore them.\n\n"
-        "A list named \"ignore\" is shown first in the drop-down of your lists.",
+        "A list named \"ignore\" is shown first in the drop-down of your lists.\n\n"
+        "\"Copy to a list first\": every ignored cache is also added to a bookmark list of your choice (pick one of your lists "
+        "or create a new one; the choice is remembered, click the name to change it). Together with \"Empty source list on ignore\" "
+        "the cache is removed from the source list only after the copy worked - if the copy fails, it stays there. "
+        "Handy as a short-lived \"bin\" for caches you ignore. Both tick boxes are remembered. Needs a Premium membership "
+        "(bookmark lists are a Premium feature).",
+    ),
+    "features": (
+        "Features",
+        "Switches for parts of the app you may not need every day.\n\n"
+        "Enable AI – shows or hides every AI function (settings, AI answers). Saved assistants stay.\n\n"
+        "Offer the choice to upload coordinates of archived caches too – archived caches are always left out of a "
+        "coordinate upload. Tick this to get the \"Omit archived\" choice in the Upload coordinates tab and decide there.\n\n"
+        "Hide the console automatically while the settings are open – folds the console away on the settings page and "
+        "brings it back afterwards. The arrow at the top edge of the console folds and unfolds it any time.",
+    ),
+    "gpx_merge": (
+        "Merge GPX files",
+        "Load any number of GPX files (Browse file(s), or paste the paths separated by \";\") and save them as ONE new file.\n\n"
+        "The formats are the flavours of geodeep.club exports (the same caches written differently):\n"
+        "FULL - everything the database has: original coordinates on the cache, the final (with the note) as an additional waypoint.\n"
+        "UNI - cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.\n"
+        "Garmin - for loading straight into a GPS: one waypoint per cache at the final coordinates, the note in the short description.\n"
+        "GeoGet - for further work in GeoGet: the cache itself without coordinates, the final as an additional waypoint (prefix FZ).\n"
+        "GSAK - for further work in GSAK: final coordinates on the cache, the original ones and the note in GSAK fields.\n"
+        "Cachly - for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).\n"
+        "A genuine Pocket Query or a c:geo export is read as well (it counts as FULL / GSAK).\n\n"
+        "Cache types: switched-off types stay out of the new file (together with their additional waypoints). A cache whose "
+        "type the file does not state is always kept. The choice is remembered.\n\n"
+        "Unless you pick one, the format most of the loaded files are in is used. Tick \"Set as default\" to always use "
+        "the chosen format.\n\n"
+        "Nothing is dropped silently: logs, attributes, descriptions and additional waypoints (parking, stages ...) are "
+        "kept in every format. What a format cannot hold is listed in a window after the merge: original coordinates "
+        "(UNI, Garmin, GeoGet), the note of a cache without a final (FULL, UNI, GeoGet), a real short description that "
+        "Garmin replaces with the note, GSAK / c:geo extension data (everything except GSAK), the own name and date of a "
+        "final waypoint (Garmin, GSAK). For the most complete result choose FULL (or GSAK).\n\n"
+        "A cache found in several files is written once: the data of all files are combined, the longer note and the "
+        "fuller record win. The \"Save as\" path is remembered until you change it. An existing file is overwritten only "
+        "after you confirm.",
     ),
     "accounts": (
         "Geocaching accounts",

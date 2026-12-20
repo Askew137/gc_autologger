@@ -363,6 +363,7 @@ CATALOG.update({
     "Set defaults": "Standardwerte",
     "Language:": "Sprache:",
     "Theme:": "Design:",
+    "Interface size:": "Oberflächengröße:",
     "The change is applied after restarting the app.": "Die Änderung wird nach einem Neustart der App wirksam.",
     "Restart now": "Jetzt neu starten",
     "Set default": "Als Standard festlegen",
@@ -481,6 +482,85 @@ CATALOG.update({
         "Die Entwürfe von {source} als {active} loggen?\n\nDie Logs erstellt {active} (öffentlich, mit den Fotos der Entwürfe). Die Entwürfe selbst bleiben in {source}.",
 })
 
+CATALOG.update({
+    'AI functions are switched off (see Features above).': 'KI-Funktionen sind ausgeschaltet (siehe Funktionen oben).',
+    'Add files': 'Dateien hinzufügen',
+    'Add folder': 'Ordner hinzufügen',
+    'Add the GPX files to merge first.': 'Füge zuerst die zusammenzuführenden GPX-Dateien hinzu.',
+    'Browse': 'Durchsuchen',
+    'Choose where to save the merged file.': 'Wähle, wo die zusammengeführte Datei gespeichert wird.',
+    'Clear list': 'Liste leeren',
+    'Copy to a list': 'In eine Liste kopieren',
+    'Copy to a list first': 'Zuerst in eine Liste kopieren',
+    'Features': 'Funktionen',
+    'GPX files': 'GPX-Dateien',
+    'Hide the console automatically while the settings are open': 'Konsole automatisch ausblenden, solange die Einstellungen offen sind',
+    'Merge': 'Zusammenführen',
+    'Merge GPX': 'GPX zusammenführen',
+    'Merge GPX files into one': 'GPX-Dateien zu einer zusammenführen',
+    'Merging...': 'Führe zusammen...',
+    'Name of your bookmark list to copy the caches to (it is created if it does not exist):': 'Name deiner Lesezeichenliste, in die die Caches kopiert werden (sie wird angelegt, falls sie nicht existiert):',
+    "You have no bookmark list named '{name}'. Create it now?": 'Du hast keine Lesezeichenliste namens „{name}“. Jetzt anlegen?',
+    'No files loaded.': 'Keine Dateien geladen.',
+    'Offer the choice to upload coordinates of archived caches too': 'Auswahl anbieten, auch Koordinaten archivierter Caches hochzuladen',
+    'Output format:': 'Ausgabeformat:',
+    'Save as:': 'Speichern unter:',
+    'Save the merged file as': 'Zusammengeführte Datei speichern unter',
+    'Saved {count} caches from {files} file(s) to {path}.': '{count} Caches aus {files} Datei(en) in {path} gespeichert.',
+    'Select GPX file(s)': 'GPX-Datei(en) auswählen',
+    'Set as default': 'Als Standard festlegen',
+    'The file already exists:\n{path}\nOverwrite it?': 'Die Datei existiert bereits:\n{path}\nÜberschreiben?',
+    'Updated to version {version}': 'Auf Version {version} aktualisiert',
+    "What's new": 'Was ist neu',
+    'Where the merged file is saved...': 'Wo die zusammengeführte Datei gespeichert wird...',
+    'most of the files are in this format': 'die meisten Dateien haben dieses Format',
+    'your default': 'dein Standard',
+    '{count} duplicate(s) merged.': '{count} Duplikat(e) zusammengeführt.',
+    '{count} file(s) could not be read.': '{count} Datei(en) konnten nicht gelesen werden.',
+    '{count} file(s) loaded.': '{count} Datei(en) geladen.',
+})
+
+CATALOG.update({
+    'FULL: everything the database has - original coordinates on the cache, the final (with the note) as an additional waypoint.': 'FULL: alles, was die Datenbank hat – Originalkoordinaten am Cache, das Final (mit der Notiz) als zusätzlicher Wegpunkt.',
+    'UNI: cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.': 'UNI: Cache und Final liegen beide auf den Final-Koordinaten (manche Mobil-Apps zeigen den Cache dann am Final); keine Originalkoordinaten.',
+    'Garmin: for loading straight into a GPS - one waypoint per cache at the final coordinates, the note in the short description.': 'Garmin: zum direkten Laden ins GPS – ein Wegpunkt pro Cache auf den Final-Koordinaten, die Notiz in der Kurzbeschreibung.',
+    'GeoGet: for further work in GeoGet - the cache itself without coordinates, the final as an additional waypoint (prefix FZ).': 'GeoGet: zur Weiterarbeit in GeoGet – der Cache selbst ohne Koordinaten, das Final als zusätzlicher Wegpunkt (Präfix FZ).',
+    'GSAK: for further work in GSAK - final coordinates on the cache, the original ones and the note in GSAK fields.': 'GSAK: zur Weiterarbeit in GSAK – Final-Koordinaten am Cache, die originalen und die Notiz in GSAK-Feldern.',
+    'Saved, but the {format} format cannot hold everything:': 'Gespeichert, aber das Format {format} kann nicht alles aufnehmen:',
+})
+
+CATALOG.update({
+    '➕ New list...': '➕ Neue Liste...',
+    'Name of the new list': 'Name der neuen Liste',
+    'Type a name for the new list.': 'Gib einen Namen für die neue Liste ein.',
+    'Bookmark list to copy the caches to before they leave the source list:': 'Lesezeichenliste, in die die Caches kopiert werden, bevor sie die Quellliste verlassen:',
+})
+
+CATALOG.update({
+    'GPX files:': 'GPX-Dateien:',
+    'Select GPX file(s) or a folder...': 'GPX-Dateien oder einen Ordner wählen...',
+    '{count} omitted by the cache type filter.': '{count} durch den Cachetyp-Filter ausgelassen.',
+})
+
+CATALOG.update({
+    'Cachly: for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).': 'Cachly: zum direkten Laden in die Cachly-App – ein minimaler Wegpunkt pro Cache auf den Final-Koordinaten (nur Name, Typ und Notiz).',
+})
+
+CATALOG.update({
+    '{n} caches had different final coordinates in different files; the one from the later file was kept': 'Bei {n} Caches unterschieden sich die Final-Koordinaten zwischen den Dateien; die der späteren Datei wurden behalten.',
+    'The notes of {n} caches differed between files and neither contained the other; the longer one was kept': 'Die Notizen von {n} Caches unterschieden sich zwischen den Dateien, keine enthielt die andere; die längere wurde behalten.',
+    'Original coordinates of {n} caches cannot be stored in the {label} flavour and were dropped': 'Die Originalkoordinaten von {n} Caches kann das Format {label} nicht speichern; sie wurden weggelassen.',
+    'The note of {n} caches was dropped: the {label} flavour stores a note only together with final coordinates': 'Die Notiz von {n} Caches wurde weggelassen: Das Format {label} speichert eine Notiz nur zusammen mit Final-Koordinaten.',
+    'The Cachly flavour stores only the name, type, coordinates and the note: logs, attributes, descriptions, owner, difficulty, terrain and the like of {n} caches were dropped': 'Das Format Cachly speichert nur Name, Typ, Koordinaten und Notiz: Logs, Attribute, Beschreibungen, Besitzer, Schwierigkeit, Gelände und Ähnliches von {n} Caches wurden weggelassen.',
+    '{n} additional waypoints (parking, stages ...) were dropped: the Cachly flavour has one waypoint per cache': '{n} zusätzliche Wegpunkte (Parkplatz, Stationen ...) wurden weggelassen: Das Format Cachly hat einen Wegpunkt pro Cache.',
+    'GARMIN keeps the note in the short description: {n} caches had their own short description, which was replaced by the note': 'Garmin speichert die Notiz in der Kurzbeschreibung: {n} Caches hatten eine eigene Kurzbeschreibung, sie wurde durch die Notiz ersetzt.',
+    '{n} caches have final coordinates but no known original ones; the GSAK flavour marks a correction only together with the original coordinates, so they are stored as plain coordinates': '{n} Caches haben Final-Koordinaten, aber keine bekannten Originalkoordinaten; GSAK kennzeichnet eine Korrektur nur zusammen mit den Originalkoordinaten, daher wurden sie als normale Koordinaten gespeichert.',
+    'Own name, date, description and extension data of {n} final waypoints were not kept: the {label} flavour stores the final coordinates in the cache waypoint': 'Eigener Name, Datum, Beschreibung und Erweiterungsdaten von {n} Final-Wegpunkten wurden nicht übernommen: Das Format {label} speichert die Final-Koordinaten im Wegpunkt des Caches.',
+    'The own comment of {n} final waypoints differed from the note and was replaced by the note in the {label} flavour': 'Der eigene Kommentar von {n} Final-Wegpunkten unterschied sich von der Notiz und wurde im Format {label} durch die Notiz ersetzt.',
+    'GSAK/c:geo extension data (watch, premium, favourite points, emoji ...) of {n} caches is not part of the {label} flavour and was dropped': 'Die GSAK/c:geo-Erweiterungsdaten (Beobachtung, Premium, Favoritenpunkte, Emoji ...) von {n} Caches sind nicht Teil des Formats {label} und wurden weggelassen.',
+    'GSAK/c:geo extension data of {n} additional waypoints is not part of the {label} flavour and was dropped': 'Die GSAK/c:geo-Erweiterungsdaten von {n} zusätzlichen Wegpunkten sind nicht Teil des Formats {label} und wurden weggelassen.',
+})
+
 HELP.update({
     "appearance": (
         "Darstellung & Sprache",
@@ -488,7 +568,10 @@ HELP.update({
         "Texte der Live-Ausgabekonsole, die README und alles, was du selbst geschrieben hast (Vorlagen, Prompts), "
         "bleiben unverändert.\n\n"
         "Design – Dunkel, Hell oder System (folgt dem Farbmodus deines Betriebssystems).\n\n"
-        "Beide Einstellungen werden sofort gespeichert und nach einem Neustart der App wirksam (sobald du etwas "
+        "Oberflächengröße – skaliert das ganze Fenster (Text, Schaltflächen, Abstände) von 75 % bis 250 %. Praktisch auf "
+        "einem kleinen Touchscreen (z. B. die App in Termux auf dem Handy) oder einem Monitor mit sehr hoher Auflösung. "
+        "Bei skriptgesteuertem Start überschreibt die Umgebungsvariable GC_AUTOLOGGER_SCALE=1.5 die Einstellung.\n\n"
+        "Alle Einstellungen werden sofort gespeichert und nach einem Neustart der App wirksam (sobald du etwas "
         "änderst, erscheint „Jetzt neu starten“).",
     ),
     "action_mode": (
@@ -602,7 +685,46 @@ HELP.update({
         "Füge Codes durch Einfügen oder durch Import einer GPX-Datei / Lesezeichenliste hinzu und drücke dann Start. "
         "Bereits ignorierte Caches werden ohne Anfrage übersprungen. „Ignorierte Caches abrufen“ lädt deine aktuelle "
         "Ignorierliste, damit du sie wieder freigeben kannst.\n\n"
-        "Eine Liste mit dem Namen „ignore“ wird im Dropdown deiner Listen als erste angezeigt.",
+        "Eine Liste mit dem Namen „ignore“ wird im Dropdown deiner Listen als erste angezeigt.\n\n"
+        "„Zuerst in eine Liste kopieren“: Jeder ignorierte Cache wird zusätzlich in eine Lesezeichenliste deiner Wahl übernommen "
+        "(wähle eine deiner Listen oder lege eine neue an; die Wahl wird gemerkt, per Klick auf den Namen änderst du sie). "
+        "Zusammen mit „Quellliste beim Ignorieren leeren“ wird der Cache erst nach erfolgreichem Kopieren aus der Quellliste "
+        "entfernt - schlägt das Kopieren fehl, bleibt er dort. Praktisch als kurzlebiger „Papierkorb“ für ignorierte Caches. "
+        "Beide Häkchen werden gemerkt. Erfordert Premium (Lesezeichenlisten sind eine Premium-Funktion).",
+    ),
+    "features": (
+        "Funktionen",
+        "Schalter für Teile der App, die du nicht jeden Tag brauchst.\n\n"
+        "KI aktivieren – blendet alle KI-Funktionen ein oder aus (Einstellungen, KI-Antworten). Gespeicherte Assistenten "
+        "bleiben erhalten.\n\n"
+        "Auswahl anbieten, auch Koordinaten archivierter Caches hochzuladen – archivierte Caches werden beim Koordinaten-"
+        "Upload immer ausgelassen. Mit dem Haken erscheint im Tab „Koordinaten hochladen“ die Wahl „Archivierte auslassen“.\n\n"
+        "Konsole automatisch ausblenden, solange die Einstellungen offen sind – klappt die Konsole auf der "
+        "Einstellungsseite ein und danach wieder aus. Der Pfeil am oberen Rand der Konsole klappt sie jederzeit ein und aus.",
+    ),
+    "gpx_merge": (
+        "GPX-Dateien zusammenführen",
+        "Lade beliebig viele GPX-Dateien (Dateien durchsuchen, oder Pfade durch „;“ getrennt einfügen) und speichere sie als EINE neue Datei.\n\n"
+        "Die Formate sind Varianten der Exporte von geodeep.club (dieselben Caches, unterschiedlich geschrieben):\n"
+        "FULL – alles, was die Datenbank hat: Originalkoordinaten am Cache, das Final (mit der Notiz) als zusätzlicher Wegpunkt.\n"
+        "UNI – Cache und Final liegen beide auf den Final-Koordinaten (manche Mobil-Apps zeigen den Cache dann am Final); keine Originalkoordinaten.\n"
+        "Garmin – zum direkten Laden ins GPS: ein Wegpunkt pro Cache auf den Final-Koordinaten, die Notiz in der Kurzbeschreibung.\n"
+        "GeoGet – zur Weiterarbeit in GeoGet: der Cache selbst ohne Koordinaten, das Final als zusätzlicher Wegpunkt (Präfix FZ).\n"
+        "GSAK – zur Weiterarbeit in GSAK: Final-Koordinaten am Cache, die originalen und die Notiz in GSAK-Feldern.\n"
+        "Cachly – zum direkten Laden in die Cachly-App – ein minimaler Wegpunkt pro Cache auf den Final-Koordinaten (nur Name, Typ und Notiz).\n"
+        "Auch ein echter Pocket Query oder ein c:geo-Export wird gelesen (zählt als FULL / GSAK).\n\n"
+        "Cachetypen: ausgeschaltete Typen bleiben (mit ihren zusätzlichen Wegpunkten) aus der neuen Datei. Ein Cache, dessen Typ "
+        "die Datei nicht nennt, bleibt immer erhalten. Die Auswahl wird gemerkt.\n\n"
+        "Wählst du keins, gilt das Format, in dem die meisten geladenen Dateien vorliegen. Mit „Als Standard festlegen“ "
+        "wird immer das gewählte Format benutzt.\n\n"
+        "Nichts geht still verloren: Logs, Attribute, Beschreibungen und zusätzliche Wegpunkte (Parkplatz, Stationen ...) "
+        "bleiben in jedem Format erhalten. Was ein Format nicht aufnehmen kann, steht nach dem Zusammenführen in einem "
+        "Fenster: Originalkoordinaten (UNI, Garmin, GeoGet), die Notiz eines Caches ohne Final (FULL, UNI, GeoGet), eine "
+        "echte Kurzbeschreibung, die Garmin durch die Notiz ersetzt, GSAK-/c:geo-Erweiterungsdaten (außer GSAK), Name und "
+        "Datum eines Final-Wegpunkts (Garmin, GSAK). Am vollständigsten ist FULL (oder GSAK).\n\n"
+        "Ein Cache aus mehreren Dateien wird einmal geschrieben: die Daten aller Dateien werden kombiniert, die längere "
+        "Notiz und der vollständigere Eintrag gewinnen. Der Pfad „Speichern unter“ wird gemerkt, bis du ihn änderst. Eine "
+        "vorhandene Datei wird erst nach Bestätigung überschrieben.",
     ),
     "accounts": (
         "Geocaching-Konten",

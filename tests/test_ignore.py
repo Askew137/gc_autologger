@@ -52,7 +52,7 @@ class FakeIgnoreClient:
     def __init__(self, server, complete=True, apply_changes=True):
         self.server, self.complete, self.apply = set(server), complete, apply_changes
         self.ignored_list_complete, self.ignored_list_total = complete, len(server)
-        self.unignored, self.removed_from_list = [], []
+        self.unignored, self.removed_from_list, self.copied_to_list = [], [], []
 
     def ensure_valid_session(self, force=False): return True
     def get_ignored_cache_codes(self):
@@ -66,6 +66,10 @@ class FakeIgnoreClient:
         if self.apply: self.server.discard(code)
         return True, "Removed from Ignore list (un-ignored)"
     def remove_cache_from_list(self, ref, code): self.removed_from_list.append((ref, code)); return True, "ok"
+    copy_ok = True
+    def add_cache_to_list(self, ref, code):
+        if not self.copy_ok: return False, "HTTP 500"
+        self.copied_to_list.append((ref, code)); return True, "ok"
 
 
 def logger(client):
@@ -136,3 +140,64 @@ def test_unrecognised_ignore_page_is_an_error_not_a_success(home):
     c.get_verification_token = lambda **k: "tok"
     ok, msg = c.ignore_cache("GC1")
     assert not ok and "not recognised" in msg and not posted
+
+
+def test_add_to_list_uses_the_trpc_call_of_the_website(home):
+    c = client_with(home)
+    seen = {}
+
+    def post(url, headers=None, json=None, **kw):
+        seen.update(url=url, body=json)
+        return Resp(payload=[{"result": {"data": {}}}])
+    c.session.post = post
+    ok, msg = c.add_cache_to_list("BMG0V53", "gca840r")
+    assert ok and "Added GCA840R" in msg
+    assert seen["url"].endswith("/api/live/v1/trpc/web.lists.bulkAddGeocaches?batch=1")
+    assert seen["body"] == {"0": {"listReferenceCode": "BMG0V53", "referenceCodes": ["GCA840R"]}}
+    c.session.post = lambda *a, **k: Resp(payload=[{"error": {"message": "FORBIDDEN"}}])
+    ok, msg = c.add_cache_to_list("BMG0V53", "GC1")
+    assert not ok and "FORBIDDEN" in msg
+
+
+def test_ignore_copies_to_the_chosen_list_before_leaving_the_source_list(home):
+    fake = FakeIgnoreClient([])
+    res = logger(fake).run_ignore(["GC1AAA", "GC2BBB"], source_list_code="BMSRC", remove_from_source_list=True,
+                                  copy_to_list_code="BMTRASH")
+    assert res["success"] == 2
+    assert fake.copied_to_list == [("BMTRASH", "GC1AAA"), ("BMTRASH", "GC2BBB")]
+    assert fake.removed_from_list == [("BMSRC", "GC1AAA"), ("BMSRC", "GC2BBB")]
+
+
+def test_a_failed_copy_keeps_the_cache_in_the_source_list(home):
+    fake = FakeIgnoreClient([])
+    fake.copy_ok = False
+    res = logger(fake).run_ignore(["GC1AAA"], source_list_code="BMSRC", remove_from_source_list=True, copy_to_list_code="BMTRASH")
+    assert res["success"] == 1 and fake.removed_from_list == [] and fake.copied_to_list == []
+
+
+def test_copy_to_a_list_works_without_emptying_a_source_list(home):
+    """The copy list is independent of "empty the source list" (it used to do nothing without it)."""
+    fake = FakeIgnoreClient([])
+    res = logger(fake).run_ignore(["GC1AAA"], copy_to_list_code="BMTRASH")
+    assert res["success"] == 1 and fake.copied_to_list == [("BMTRASH", "GC1AAA")] and fake.removed_from_list == []
+
+
+def test_create_list_uses_the_trpc_call_of_the_website(home):
+    c = client_with(home)
+    seen = {}
+
+    def post(url, headers=None, json=None, **kw):
+        seen.update(url=url, body=json)
+        return Resp(payload=[{"result": {"data": {"referenceCode": "bmab12c", "name": "Trash 4"}}}])
+    c.session.post = post
+    ok, msg, ref = c.create_list("  Trash 4 ")
+    assert ok and ref == "BMAB12C"
+    assert seen["url"].endswith("/api/live/v1/trpc/web.lists.create?batch=1")
+    assert seen["body"] == {"0": {"name": "Trash 4", "type": {"code": "bm"}}}
+    c.session.post = lambda *a, **k: Resp(payload=[{"error": {"message": "NOPE"}}])
+    ok, msg, ref = c.create_list("x")
+    assert not ok and ref is None and "NOPE" in msg
+    assert c.create_list("  ")[0] is False
+    c.session.post = lambda *a, **k: Resp(status=401, text='[{"error":{"message":"Upstream ... responded with 401","data":{"code":"UNAUTHORIZED"}}}]')
+    ok, msg, ref = c.create_list("x")
+    assert not ok and "Premium" in msg

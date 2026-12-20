@@ -29,6 +29,7 @@ def main(app):
                           WaypointItem("GC3CCCC", 50.0, 14.0, cache_type="Traditional Cache", archived=True)]
     app._coords_src_label = "x.gpx"
     app.config.coords_filters.excluded_types = []
+    app.config.show_archived_option = True; app._apply_archived_option_visibility()   # the choice is offered
     app.chk_coords_skip_archived.toggle(); pump(app, 0.2)
     check(app.config.coords_skip_archived and [w.gccode for w in app.loaded_waypoints] == ["GC1AAAA"]
           and "2 archived omitted" in app.lbl_coords_summary.cget("text"), "ticking 'Omit archived caches' drops them from the list")

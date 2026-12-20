@@ -1584,6 +1584,114 @@ class GeocachingClient:
 
     TRPC_LIST_REMOVE_URL = "https://www.geocaching.com/api/live/v1/trpc/web.lists.bulkDeleteGeocaches"
 
+    TRPC_LIST_ADD_URL = "https://www.geocaching.com/api/live/v1/trpc/web.lists.bulkAddGeocaches"
+
+    def add_cache_to_list(self, list_ref: str, gc_code: str) -> Tuple[bool, str]:
+        """
+        Add a geocache to one of your Bookmark lists (what "Add to list" does on the website): tRPC
+        web.lists.bulkAddGeocaches, the mirror of bulkDeleteGeocaches. The call was read from the website's own
+        JavaScript; a cache that is already on the list is not an error.
+        """
+        ref_code = self.extract_list_reference_code(list_ref)
+        if not ref_code:
+            return False, "Invalid list reference code"
+        clean_code = gc_code.strip().upper()
+        csrf = self.get_csrf_token()
+        if not csrf:
+            return False, "Failed to retrieve CSRF token."
+        bearer = self.get_oauth_bearer_token()
+        headers = {
+            "CSRF-Token": csrf,
+            "Content-Type": "application/json",
+            "Referer": f"{self.BASE_URL}/plan/lists/{ref_code}",
+        }
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        body = {"0": {"listReferenceCode": ref_code, "referenceCodes": [clean_code]}}
+        url = f"{self.TRPC_LIST_ADD_URL}?batch=1"
+        try:
+            resp = self.session.post(url, headers=headers, json=body, timeout=15)
+            if resp.status_code in (401, 403) and self.ensure_valid_session(force=True):
+                headers["CSRF-Token"] = self.get_csrf_token(force_refresh=True) or csrf
+                refreshed = self.get_oauth_bearer_token(force_refresh=True)
+                if refreshed:
+                    headers["Authorization"] = f"Bearer {refreshed}"
+                resp = self.session.post(url, headers=headers, json=body, timeout=15)
+            if resp.status_code in (200, 201):
+                data = resp.json()
+                item = data[0] if isinstance(data, list) and data else {}
+                if "error" in item:
+                    message = str((item["error"] or {}).get("message", "unknown"))
+                    if "already" in message.lower() or "duplicate" in message.lower() or "exist" in message.lower():
+                        return True, f"{clean_code} was already in list {ref_code}"
+                    return False, f"API error: {message}"
+                return True, f"Added {clean_code} to list {ref_code}"
+            if resp.status_code == 409:
+                return True, f"{clean_code} was already in list {ref_code}"
+            if resp.status_code == 401 and "UNAUTHORIZED" in resp.text:
+                return False, "Geocaching.com refused (401): changing bookmark lists needs a Premium membership."
+            return False, f"HTTP {resp.status_code}: {resp.text[:100]}"
+        except Exception as e:
+            return False, f"Error adding {clean_code} to list: {e}"
+
+    LIST_PREMIUM_MESSAGE = ("Geocaching.com refused to create the list (401). Creating your own bookmark lists needs a "
+                            "Premium membership - this account is a Basic member.")
+    TRPC_LIST_CREATE_URL = "https://www.geocaching.com/api/live/v1/trpc/web.lists.create"
+
+    def create_list(self, name: str) -> Tuple[bool, str, Optional[str]]:
+        """
+        Create a new (empty) Bookmark list - what "New list" does on the website: tRPC web.lists.create with the type
+        code "bm" (the call was read from the website's own JavaScript). Returns (ok, message, reference code).
+        """
+        name = name.strip()[:150]
+        if not name:
+            return False, "The list needs a name.", None
+        csrf = self.get_csrf_token()
+        if not csrf:
+            return False, "Failed to retrieve CSRF token.", None
+        bearer = self.get_oauth_bearer_token()
+        headers = {"CSRF-Token": csrf, "Content-Type": "application/json", "Referer": f"{self.BASE_URL}/plan/lists"}
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        body = {"0": {"name": name, "type": {"code": "bm"}}}
+        url = f"{self.TRPC_LIST_CREATE_URL}?batch=1"
+        try:
+            resp = self.session.post(url, headers=headers, json=body, timeout=15)
+            if resp.status_code in (401, 403) and self.ensure_valid_session(force=True):
+                headers["CSRF-Token"] = self.get_csrf_token(force_refresh=True) or csrf
+                refreshed = self.get_oauth_bearer_token(force_refresh=True)
+                if refreshed:
+                    headers["Authorization"] = f"Bearer {refreshed}"
+                resp = self.session.post(url, headers=headers, json=body, timeout=15)
+            if resp.status_code == 401 and "UNAUTHORIZED" in resp.text:
+                return False, self.LIST_PREMIUM_MESSAGE, None
+            if resp.status_code not in (200, 201):
+                return False, f"HTTP {resp.status_code}: {resp.text[:100]}", None
+            data = resp.json()
+            item = data[0] if isinstance(data, list) and data else {}
+            if "error" in item:
+                return False, f"API error: {(item['error'] or {}).get('message', 'unknown')}", None
+            created = (item.get("result", {}).get("data", {}) or {})
+            ref = created.get("referenceCode") or (created.get("json") or {}).get("referenceCode")
+            if not ref:                                   # the answer has an unexpected shape: find the new list by name
+                found = self.find_list_by_name(name)
+                ref = found["referenceCode"] if found else None
+            if not ref:
+                return False, "The list was probably created, but its code could not be read.", None
+            return True, f"Created list {name} ({str(ref).upper()})", str(ref).upper()
+        except Exception as e:
+            return False, f"Error creating the list: {e}", None
+
+    def find_list_by_name(self, name: str) -> Optional[Dict[str, Any]]:
+        """One of your Bookmark lists by its name (case and surrounding spaces ignored), or None."""
+        wanted = name.strip().casefold()
+        if not wanted:
+            return None
+        for item in self.get_user_lists():
+            if str(item.get("name", "")).strip().casefold() == wanted:
+                return item
+        return None
+
     def remove_cache_from_list(self, list_ref: str, gc_code: str) -> Tuple[bool, str]:
         """
         Remove a geocache from one of your Bookmark lists (what "Delete from list" does on the website).

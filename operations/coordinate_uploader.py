@@ -9,7 +9,7 @@ Provides progress reporting, live ETA calculation, and safety pacing.
 import time
 from typing import List, Callable, Optional, Dict, Any
 from core.cache_types import classify
-from core.gpx_parser import WaypointItem, filter_geodeep_note, omit_archived
+from core.gpx_parser import WaypointItem, extra_finals_text, filter_geodeep_note, omit_archived
 from core.client import GeocachingClient
 from core.safety import SafetyManager
 from core.checkpoint import RunHandle
@@ -162,6 +162,16 @@ class CoordinateUploader:
             user_status = None
             raw_note = getattr(item, "note", "")
             effective_note = filter_geodeep_note(raw_note, g_cfg)
+            more_finals = extra_finals_text(item) if getattr(item, "extra_finals", None) else ""
+            if more_finals:
+                # a cache has one set of corrected coordinates: the other finals are not lost, they go into the note
+                if upload_notes:
+                    effective_note = (effective_note + "\n" if effective_note else "") + more_finals
+                    log(f"{prefix} {len(item.extra_finals) + 1} finals in the file: the main one is the corrected "
+                        f"coordinate, the other(s) are added to the note.", "info")
+                else:
+                    log(f"{prefix} {len(item.extra_finals) + 1} finals in the file: only the main one is uploaded "
+                        f"(tick the notes upload to keep the others in the note).", "warning")
             if mode == self.MODE_UNMODIFIED_ONLY and (upload_coords or (upload_notes and effective_note)):
                 if self.safety.is_cancelled:
                     log(f"Upload cancelled by user at item {idx}/{total}.", "warning")

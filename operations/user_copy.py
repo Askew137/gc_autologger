@@ -67,7 +67,7 @@ class UserLogCopier:
     ) -> List[str]:
         """
         Fetch all GC codes logged by target user on the specified date or date range (inclusive).
-        If target_password is provided, uses direct HTTP session or browser session.
+        If target_password is provided, reads that account's own log table over plain HTTP (all pages).
         Applies active cache type filters (Virtual, EarthCache, Events, Webcam).
         """
         self.found_dates = {}
@@ -129,7 +129,7 @@ class UserLogCopier:
             log(f"Scanning logs for user '{target_username}' on {start_iso}...", "info")
 
         gc_codes: Optional[List[str]] = None
-        # If password is provided, try direct HTTP first, then fallback to Playwright
+        # With a password the other account's own log table is read (all pages, plain HTTP)
         if target_password:
             http_result = self._fetch_via_authenticated_http(
                 target_username, target_password, start_iso, end_iso, all_iso_dates, possible_date_formats_list, log,
@@ -138,10 +138,9 @@ class UserLogCopier:
             if http_result is not None:
                 gc_codes = http_result
             else:
-                gc_codes = self._fetch_via_browser(
-                    target_username, target_password, start_iso, end_iso, all_iso_dates, possible_date_formats_list, log,
-                    filters=filters
-                )
+                log(f"Could not log in as '{target_username}' (wrong password, or Geocaching.com asks for a bot check "
+                    f"that only a browser can pass). Nothing was read.", "error")
+                gc_codes = []
         else:
             gc_codes = self._fetch_via_public_api(
                 target_username, start_iso, end_iso, log,
@@ -171,211 +170,114 @@ class UserLogCopier:
                 return None
 
             log("Fetching user log table via direct HTTP...", "info")
-            resp = target_client.session.get(f"{target_client.BASE_URL}/my/logs.aspx?s=1&lt=2", timeout=12)
+            logs_url = f"{target_client.BASE_URL}/my/logs.aspx?s=1&lt=2"
+            resp = target_client.session.get(logs_url, timeout=12)
             if resp.status_code != 200 or "signin" in resp.url.lower():
                 return None
 
-            gc_codes = []
-            seen_codes = set()
-            rows = re.findall(r'<tr[^>]*>(.*?)</tr>', resp.text, re.DOTALL)
-            for row in rows:
-                tds = re.findall(r'<td[^>]*>(.*?)</td>', row, re.DOTALL)
-                if len(tds) >= 4:
-                    date_text = re.sub(r'<[^>]+>', '', tds[2]).strip()
-                    gc_match = re.search(r'/geocache/(GC[A-Z0-9]+)', tds[3], re.IGNORECASE)
-                    if gc_match:
-                        gc = gc_match.group(1).upper()
-
-                        # Cache type filtering
-                        cache_type_val = None
-                        wpt_m = re.search(r'/wpttypes/(?:png/)?(\d+)\.', tds[1])
-                        if wpt_m:
-                            cache_type_val = int(wpt_m.group(1))
-                        else:
-                            alt_m = re.search(r'(?:alt|title)=["\']([^"\']+)["\']', tds[1])
-                            if alt_m:
-                                cache_type_val = alt_m.group(1)
-
-                        if filters is not None and filters.is_excluded(cache_type_val):
-                            continue
-
-                        is_match, row_iso = match_row_date(date_text, start_iso, end_iso)
-
-                        if is_match and gc not in seen_codes:
-                            seen_codes.add(gc)
-                            gc_codes.append(gc)
-                            if row_iso:
-                                self.found_dates[gc] = row_iso
+            gc_codes: List[str] = []
+            seen_codes: Set[str] = set()
+            page = 1
+            while True:
+                newest_iso = self._read_logs_page(resp.text, start_iso, end_iso, filters, seen_codes, gc_codes)
+                # newest log first: once even the newest log of a page is older than the range, nothing more can match
+                if newest_iso is not None and newest_iso < start_iso:
+                    break
+                target = self._next_page_target(resp.text)
+                if not target:
+                    break
+                if self.safety.is_cancelled:
+                    log("Scan stopped.", "warning")
+                    break
+                if page >= self.MAX_LOG_PAGES:
+                    log(f"Stopped after {page} pages of the log table ({page * 20} logs).", "warning")
+                    break
+                if page % 10 == 0:
+                    log(f"Scanned {page} pages of the log table, {len(gc_codes)} matching so far...", "info")
+                time.sleep(self.PAGE_DELAY)
+                resp = target_client.session.post(logs_url, data={**self._form_fields(resp.text),
+                                                                  "__EVENTTARGET": target, "__EVENTARGUMENT": ""}, timeout=25)
+                if resp.status_code != 200 or "signin" in resp.url.lower():
+                    log(f"The log table stopped at page {page} (HTTP {resp.status_code}); using what was read so far.", "warning")
+                    break
+                position = self._pager_position(resp.text)
+                if position is not None and position[0] != page + 1:
+                    log(f"The log table did not move on to page {page + 1}; using what was read so far.", "warning")
+                    break
+                page += 1
 
             # Table lists newest on top; reversing produces chronological trail order (oldest to newest)
             gc_codes.reverse()
-            log(f"Direct HTTP scan finished: found {len(gc_codes)} unique GC codes in chronological trail order.", "success" if gc_codes else "info")
+            log(f"Direct HTTP scan finished ({page} page(s)): found {len(gc_codes)} unique GC codes in chronological trail order.",
+                "success" if gc_codes else "info")
             return gc_codes
         except Exception:
             return None
 
-    def _fetch_via_browser(
-        self,
-        username: str,
-        password: str,
-        start_iso: str,
-        end_iso: str,
-        all_iso_dates: Set[str],
-        possible_date_formats: List[str],
-        log: Callable[[str, str], None],
-        filters: Optional[Any] = None,
-    ) -> List[str]:
-        """Fetch logs by logging in and scrolling /my/logs.aspx using Playwright."""
-        from core.browser_support import browser_unavailable_reason
-        reason = browser_unavailable_reason()
-        if reason:
-            log(f"Browser scanning is not available: {reason}", "error")
-            return []
-        from playwright.sync_api import sync_playwright
+    MAX_LOG_PAGES = 600          # 20 logs a page: 12 000 logs
+    PAGE_DELAY = 0.9             # seconds between two pages
 
-        gc_codes = []
-        seen_codes = set()
-        log(f"Logging into '{username}' to read log history...", "info")
+    @staticmethod
+    def _form_fields(page_html: str) -> Dict[str, str]:
+        """The hidden fields (view state ...) an ASP.NET page needs back with every postback."""
+        import html as html_lib
+        return {m.group(1): html_lib.unescape(m.group(2))
+                for m in re.finditer(r'<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"', page_html)}
 
-        try:
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(
-                    user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                )
-                page = context.new_page()
+    @staticmethod
+    def _next_page_target(page_html: str) -> Optional[str]:
+        """Postback target of the pager's "Next" link (the last enabled link of the pager; its text depends on the account's
+        language, so it is recognised by position). None on the last page, where those links are disabled."""
+        position = UserLogCopier._pager_position(page_html)
+        if position is not None and position[0] >= position[1]:
+            return None                       # on the last page the last enabled link goes BACK (to page 1 / previous)
+        links = re.findall(r"__doPostBack\((?:&#39;|')([^&']*pgrTop[^&']*)(?:&#39;|')", page_html)
+        return links[-1] if links else None
 
-                # Sign in
-                page.goto("https://www.geocaching.com/account/signin", timeout=30000)
-                page.wait_for_load_state("domcontentloaded")
+    @staticmethod
+    def _pager_position(page_html: str) -> Optional[Tuple[int, int]]:
+        """(current page, number of pages) from the pager text "Total: N - Page: X of Y" (any language), None if absent."""
+        span = re.search(r'<td class="PageBuilderWidget"><span>(.*?)</span>', page_html, re.DOTALL)
+        nums = [int(n) for n in re.findall(r"<b>(\d+)</b>", span.group(1))] if span else []
+        return (nums[1], nums[2]) if len(nums) >= 3 else None
 
-                # Remove Cookiebot overlay directly to prevent pointer-events blocking
-                try:
-                    page.evaluate("""() => {
-                        let underlay = document.getElementById("CybotCookiebotDialogBodyUnderlay");
-                        if (underlay) underlay.remove();
-                        let dialog = document.getElementById("CybotCookiebotDialog");
-                        if (dialog) dialog.remove();
-                    }""")
-                except Exception:
-                    pass
+    def _read_logs_page(self, page_html: str, start_iso: str, end_iso: str, filters: Optional[Any],
+                        seen_codes: Set[str], gc_codes: List[str]) -> Optional[str]:
+        """Collect the codes of one page of the log table that fall into the range. Returns the newest log date seen
+        on the page (ISO) or None when no date could be read."""
+        newest: Optional[str] = None
+        rows = re.findall(r'<tr[^>]*>(.*?)</tr>', page_html, re.DOTALL)
+        for row in rows:
+            tds = re.findall(r'<td[^>]*>(.*?)</td>', row, re.DOTALL)
+            if len(tds) < 4:
+                continue
+            date_text = re.sub(r'<[^>]+>', '', tds[2]).strip()
+            gc_match = re.search(r'/geocache/(GC[A-Z0-9]+)', tds[3], re.IGNORECASE)
+            if not gc_match:
+                continue
+            gc = gc_match.group(1).upper()
+            is_match, row_iso = match_row_date(date_text, start_iso, end_iso)
+            if row_iso and (newest is None or row_iso > newest):
+                newest = row_iso
 
-                try:
-                    page.wait_for_selector("#UsernameOrEmail", timeout=8000)
-                    page.fill("#UsernameOrEmail", username)
-                    page.fill("#Password", password)
-                    page.click("#SignIn")
-                except Exception as e:
-                    log(f"Error filling login form: {e}", "error")
-                    browser.close()
-                    return []
+            # Cache type filtering
+            cache_type_val = None
+            wpt_m = re.search(r'/wpttypes/(?:png/)?(\d+)\.', tds[1])
+            if wpt_m:
+                cache_type_val = int(wpt_m.group(1))
+            else:
+                alt_m = re.search(r'(?:alt|title)=["\']([^"\']+)["\']', tds[1])
+                if alt_m:
+                    cache_type_val = alt_m.group(1)
+            if filters is not None and filters.is_excluded(cache_type_val):
+                continue
 
-                # Check if login redirected or failed
-                try:
-                    page.wait_for_url(lambda u: "signin" not in u.lower(), timeout=12000)
-                except Exception:
-                    err_elem = page.query_selector(".signup-validation-error, .field-validation-error, .validation-summary-errors, .alert-error")
-                    if err_elem:
-                        err_text = err_elem.inner_text().strip()
-                        log(f"Login failed: {err_text}", "error")
-                        browser.close()
-                        return []
-                    log("Login wait timed out or verification required.", "warning")
-
-                # Navigate to my logs
-                log("Scanning user log table...", "info")
-                page.goto("https://www.geocaching.com/my/logs.aspx?s=1&lt=2", timeout=35000)
-                page.wait_for_load_state("domcontentloaded")
-
-                try:
-                    page.wait_for_selector("table", timeout=12000)
-                except Exception:
-                    if "signin" in page.url.lower():
-                        log(f"Could not access log page. Credentials for '{username}' might be incorrect.", "error")
-                    else:
-                        log("No log table found on user account.", "warning")
-                    browser.close()
-                    return []
-
-                last_count = 0
-                scroll_attempts = 0
-                max_scrolls = 40
-                no_new_rows = 0
-
-                while scroll_attempts < max_scrolls:
-                    rows_data = page.evaluate(r'''() => {
-                        let rows = document.querySelectorAll("table tbody tr");
-                        let data = [];
-                        for(let r of rows) {
-                            let tds = r.querySelectorAll("td");
-                            if(tds.length >= 4) {
-                                let dateText = tds[2].innerText.trim();
-                                let cacheLink = tds[3].querySelector('a[href*="/geocache/"]');
-                                let typeImg = tds[1].querySelector('img');
-                                let typeInfo = "";
-                                if (typeImg) {
-                                    typeInfo = typeImg.getAttribute("title") || typeImg.getAttribute("alt") || typeImg.getAttribute("src") || "";
-                                }
-                                if(cacheLink) {
-                                    let m = cacheLink.getAttribute("href").match(/\/geocache\/(GC[A-Z0-9]+)/i);
-                                    if(m) {
-                                        data.push({dateText: dateText, gccode: m[1].toUpperCase(), typeInfo: typeInfo});
-                                    }
-                                }
-                            }
-                        }
-                        return data;
-                    }''')
-
-                    current_matches = set()
-                    earliest_seen_iso = None
-                    for r in rows_data:
-                        # Check filter
-                        t_info = r.get('typeInfo', '')
-                        wpt_m = re.search(r'/wpttypes/(?:png/)?(\d+)\.', t_info)
-                        c_type = int(wpt_m.group(1)) if wpt_m else t_info
-                        if filters is not None and filters.is_excluded(c_type):
-                            continue
-
-                        d_text = r['dateText']
-                        is_match, row_iso = match_row_date(d_text, start_iso, end_iso)
-
-                        if row_iso:
-                            if not earliest_seen_iso or row_iso < earliest_seen_iso:
-                                earliest_seen_iso = row_iso
-
-                        if is_match and r['gccode'] not in seen_codes:
-                            seen_codes.add(r['gccode'])
-                            gc_codes.append(r['gccode'])
-                            if row_iso:
-                                self.found_dates[r['gccode']] = row_iso
-
-                    if len(rows_data) > last_count:
-                        if len(gc_codes) > 0 and earliest_seen_iso and earliest_seen_iso < start_iso:
-                            log("Target date range passed. Finishing scan.", "info")
-                            break
-
-                        last_count = len(rows_data)
-                        no_new_rows = 0
-                        page.keyboard.press("End")
-                        time.sleep(1.5)
-                        scroll_attempts += 1
-                    else:
-                        no_new_rows += 1
-                        if no_new_rows >= 3:
-                            break
-                        page.keyboard.press("PageDown")
-                        time.sleep(1.5)
-
-                browser.close()
-
-            # Table lists newest on top; reversing produces chronological trail order (oldest to newest)
-            gc_codes.reverse()
-            log(f"Scan finished: found {len(gc_codes)} unique GC codes in chronological trail order.", "success")
-            return gc_codes
-        except Exception as e:
-            log(f"Browser scan error: {str(e)}", "error")
-            return []
+            if is_match and gc not in seen_codes:
+                seen_codes.add(gc)
+                gc_codes.append(gc)
+                if row_iso:
+                    self.found_dates[gc] = row_iso
+        return newest
 
     def _fetch_via_public_api(
         self,

@@ -33,14 +33,14 @@ READ_METHODS = frozenset({
     "is_virtual_cache", "is_earth_cache", "is_event_cache", "is_webcam_cache", "is_cache_filtered",
     "get_user_logs_for_date", "get_ignored_cache_codes",
     "extract_list_reference_code", "get_user_lists", "get_list_geocaches", "get_ignore_list_ref",
-    "get_log_drafts", "get_log_draft_detail", "get_draft_images", "download_image", "get_cache_page_data", "get_message_center_token",
+    "find_list_by_name", "get_log_drafts", "get_log_draft_detail", "get_draft_images", "download_image", "get_cache_page_data", "get_message_center_token",
 })
 
 # Public methods that change something on geocaching.com -> stubbed
 WRITE_METHODS = frozenset({
     "upload_coordinates", "upload_personal_note",
     "create_log", "update_log", "delete_log",
-    "ignore_cache", "unignore_cache", "remove_cache_from_list",
+    "ignore_cache", "unignore_cache", "remove_cache_from_list", "add_cache_to_list", "create_list",
     "promote_log_draft", "delete_log_draft", "add_log_image",
     "get_or_create_conversation", "send_message_center_message",
 })
@@ -110,6 +110,14 @@ class DryRunClient(GeocachingClient):
 
     def unignore_cache(self, gc_code: str) -> Tuple[bool, str]:
         self._note(f"remove {gc_code} from the ignore list")
+        return True, "dry run"
+
+    def create_list(self, name: str):
+        self._note(f"create bookmark list {name!r}")
+        return True, "dry run", "BMDRYRUN"
+
+    def add_cache_to_list(self, list_ref: str, gc_code: str) -> Tuple[bool, str]:
+        self._note(f"add {gc_code} to list {list_ref}")
         return True, "dry run"
 
     def remove_cache_from_list(self, list_ref: str, gc_code: str) -> Tuple[bool, str]:

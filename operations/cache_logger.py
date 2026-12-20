@@ -746,9 +746,12 @@ class CacheLogger:
         on_log: Optional[Callable[[str, str], None]] = None,
         source_list_code: Optional[str] = None,
         remove_from_source_list: bool = False,
-        checkpoint: Optional[Any] = None
+        checkpoint: Optional[Any] = None,
+        copy_to_list_code: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Add multiple caches to the Ignore list. `checkpoint` (RunHandle): caches finished in an earlier part of the
+        """Add multiple caches to the Ignore list. With `copy_to_list_code` every cache is first added to that
+        bookmark list (also without a source list) and, when the source list is emptied, only then removed from it (never
+        removed when the copy failed). `checkpoint` (RunHandle): caches finished in an earlier part of the
         run are skipped, and what was confirmed on the server is recorded."""
         self.safety.reset()
         total = len(gc_codes)
@@ -793,12 +796,8 @@ class CacheLogger:
                 log(f"{prefix} Already on Ignore list", "info")
                 if checkpoint:
                     checkpoint.record(clean_code, True)
-                if remove_from_source_list and source_list_code:
-                    del_ok, del_msg = self.client.remove_cache_from_list(source_list_code, clean_code)
-                    if del_ok:
-                        log(f"{prefix} Removed from source list {source_list_code}", "info")
-                    else:
-                        log(f"{prefix} Could not remove from source list: {del_msg}", "warning")
+                self._after_ignored(prefix, clean_code, source_list_code if remove_from_source_list else None,
+                                    copy_to_list_code, log)
                 percent = (idx / total) * 100
                 if on_progress:
                     on_progress(idx, total, percent, None, gc_code)
@@ -811,12 +810,8 @@ class CacheLogger:
                 ignored_set.add(clean_code)
                 changed.append(clean_code)
                 log(f"{prefix} {message}", "success")
-                if remove_from_source_list and source_list_code:
-                    del_ok, del_msg = self.client.remove_cache_from_list(source_list_code, clean_code)
-                    if del_ok:
-                        log(f"{prefix} Removed from source list {source_list_code}", "info")
-                    else:
-                        log(f"{prefix} Could not remove from source list: {del_msg}", "warning")
+                self._after_ignored(prefix, clean_code, source_list_code if remove_from_source_list else None,
+                                    copy_to_list_code, log)
             else:
                 failed_count += 1
                 failed_items.append({"gccode": gc_code, "reason": message})
@@ -850,6 +845,24 @@ class CacheLogger:
             "cancelled": self.safety.is_cancelled,
             "elapsed_seconds": total_elapsed
         }
+
+    def _after_ignored(self, prefix: str, code: str, source_list_code: Optional[str],
+                       copy_to_list_code: Optional[str], log: Callable[[str, str], None]) -> None:
+        """What follows an ignored cache: copy it to the chosen bookmark list (when asked), then - only if that worked -
+        remove it from the source list (when asked)."""
+        if copy_to_list_code:
+            add_ok, add_msg = self.client.add_cache_to_list(copy_to_list_code, code)
+            if not add_ok:
+                keep = " it stays in the source list." if source_list_code else ""
+                log(f"{prefix} Could not copy to list {copy_to_list_code} ({add_msg});{keep}", "warning")
+                return
+            log(f"{prefix} Copied to list {copy_to_list_code}", "info")
+        if source_list_code:
+            del_ok, del_msg = self.client.remove_cache_from_list(source_list_code, code)
+            if del_ok:
+                log(f"{prefix} Removed from source list {source_list_code}", "info")
+            else:
+                log(f"{prefix} Could not remove from source list: {del_msg}", "warning")
 
     def _log_ignore_snapshot(self, ignored_set: Set[str], phrase: str, log: Callable[[str, str], None]) -> None:
         """Say how many caches are on the Ignore list - and warn when the answer is only a part of it."""

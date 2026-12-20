@@ -264,3 +264,21 @@ def test_diagnose_flag_of_main_py(home):
                        capture_output=True, text=True, encoding="utf-8", timeout=90)
     assert r.returncode == 0, r.stderr
     assert "== Application" in r.stdout and (home / "diagnostics.txt").exists()
+
+
+def test_gpx_merge_command(home, tmp_path, capsys):
+    out = tmp_path / "merged.gpx"
+    sample = os.path.join(DATA, "sample.gpx")
+    assert cli_commands.main(["gpx-merge", "--file", sample, "--file", sample, "--to", str(out), "--format", "garmin", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert result["ok"] and result["caches"] == 2 and result["format"] == "garmin" and out.is_file()
+    assert cli_commands.main(["gpx-merge", "--file", sample]) == 2                 # no output path known
+    assert cli_commands.main(["gpx-merge", "--file", sample, "--to", sample]) == 1  # would overwrite its own input
+
+
+def test_gpx_merge_command_skip_types(home, tmp_path, capsys):
+    sample = os.path.join(DATA, "sample.gpx")
+    assert cli_commands.main(["gpx-merge", "--file", sample, "--to", str(tmp_path / "o.gpx"), "--skip-types", "nonsense"]) == 2
+    capsys.readouterr()
+    assert cli_commands.main(["gpx-merge", "--file", sample, "--to", str(tmp_path / "o.gpx"), "--skip-types", "events", "--json"]) == 0
+    assert "filtered_out" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])

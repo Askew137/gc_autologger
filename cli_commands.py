@@ -30,7 +30,7 @@ import sys
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-COMMANDS = ("status", "parse", "log", "edit", "delete", "ignore", "unignore", "drafts", "coords", "lists", "diagnose")
+COMMANDS = ("status", "parse", "log", "edit", "delete", "ignore", "unignore", "drafts", "coords", "lists", "diagnose", "gpx-merge")
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_LOGIN, EXIT_INTERRUPTED = 0, 1, 2, 3, 130
 
@@ -196,6 +196,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("lists", parents=[common], help="your bookmark lists (and the caches of one)")
     p.add_argument("--show", metavar="REF", help="list the caches of this list (name, code or URL)")
 
+    from core import gpx_merge
+    p = sub.add_parser("gpx-merge", parents=[common], help="offline: merge GPX files into one new file")
+    p.add_argument("--file", action="append", default=[], metavar="PATH", required=True,
+                   help=".gpx file or a folder of them (repeatable)")
+    p.add_argument("--to", dest="merge_output", metavar="FILE", help="the new file (default: the 'Save as' path remembered by the GUI)")
+    p.add_argument("--format", dest="merge_format", choices=("auto",) + gpx_merge.FORMATS, default="auto",
+                   help="output format; auto = the saved default, else the one most files have")
+    p.add_argument("--skip-types", metavar="GROUPS",
+                   help="leave these cache type groups out of the new file (comma separated, e.g. events,earth); "
+                        "default: the setting of the Merge GPX tab")
+    p.add_argument("--all-types", action="store_true", help="ignore the cache type filter of the Merge GPX tab")
+    p.set_defaults(offline=True)
+
     p = sub.add_parser("diagnose", parents=[common], help="support report")
     p.add_argument("--online", action="store_true", help="also test geocaching.com, GitHub and the saved session")
     p.set_defaults(offline=True)
@@ -293,7 +306,7 @@ def _codes_from_list(client, ref: str) -> List[str]:
     return [c["referenceCode"] for c in caches if c.get("referenceCode")]
 
 
-def build_filters(args, config, coords: bool = False):
+def build_filters(args, config, coords: bool = False, gpx: bool = False):
     import copy
     from core.cache_types import GROUP_KEYS
     from core.config import FilterConfig
@@ -308,7 +321,7 @@ def build_filters(args, config, coords: bool = False):
         for k in wanted:
             f.set_group_excluded(k, True)
         return f
-    return copy.deepcopy(config.coords_filters if coords else config.filters)
+    return copy.deepcopy(config.gpx_merge.filters if gpx else (config.coords_filters if coords else config.filters))
 
 
 # ------------------------------------------------------------------------------------------------ session
@@ -475,6 +488,37 @@ def cmd_parse(args, out: Out) -> int:
     return EXIT_OK if codes else EXIT_FAILED
 
 
+def cmd_gpx_merge(args, out: Out) -> int:
+    from core import gpx_merge
+    paths: List[str] = []
+    for path in args.file:
+        if os.path.isdir(path):
+            paths += sorted(os.path.join(path, n) for n in os.listdir(path) if n.lower().endswith(".gpx"))
+        else:
+            paths.append(path)
+    from core.config import ConfigManager
+    cfg = ConfigManager()
+    output = args.merge_output or cfg.config.gpx_merge.output_path
+    if not output:
+        out.log("No output file: give --to FILE (or set 'Save as' once in the Merge GPX tab).", "error")
+        return EXIT_USAGE
+    fmt = args.merge_format
+    if fmt == "auto":
+        fmt = cfg.config.gpx_merge.default_format or gpx_merge.most_common_format(paths)
+    excluded = build_filters(args, cfg.config, gpx=True).excluded_types
+    try:
+        res = gpx_merge.merge_gpx_files(paths, output, fmt, log=lambda m, l: out.log(m, l), excluded_types=excluded)
+    except ValueError as exc:
+        out.log(str(exc), "error")
+        return EXIT_FAILED
+    out.line(f"{res.waypoints_written} cache(s) from {res.files} file(s) written to {res.output_path} ({gpx_merge.FORMAT_LABELS[res.fmt]})")
+    out.result("gpx-merge", True, {"output": res.output_path, "format": res.fmt, "caches": res.waypoints_written,
+                                   "files": res.files, "duplicates": res.duplicates,
+                                   "filtered_out": res.filtered_out,
+                                   "skipped": [p for p, _ in res.skipped_files], "warnings": res.warnings})
+    return EXIT_OK
+
+
 def _setup_cancel(sess: Session, out: Out) -> None:
     def on_sigint(_signum, _frame):
         if sess.safety.is_cancelled:
@@ -623,7 +667,7 @@ def cmd_coords(args, out: Out) -> int:
     res = CoordinateUploader(sess.client, sess.safety, geodeep_config=sess.config.geodeep_notes).run(
         items, mode=mode, upload_coords=not args.no_coords, upload_notes=not args.no_notes, on_log=out.log,
         source_file_path=args.file[0], filters=build_filters(args, sess.config, coords=True), geodeep_config=sess.config.geodeep_notes,
-        skip_archived=args.skip_archived or sess.config.coords_skip_archived)
+        skip_archived=args.skip_archived or sess.config.skip_archived)
     return _summary(out, "coords", res, args.dry_run)
 
 
@@ -660,7 +704,7 @@ def cmd_diagnose(args, out: Out) -> int:
 HANDLERS = {
     "status": cmd_status, "parse": cmd_parse, "log": cmd_log, "edit": cmd_edit, "delete": cmd_delete,
     "ignore": cmd_ignore, "unignore": cmd_unignore, "drafts": cmd_drafts, "coords": cmd_coords,
-    "lists": cmd_lists, "diagnose": cmd_diagnose,
+    "lists": cmd_lists, "diagnose": cmd_diagnose, "gpx-merge": cmd_gpx_merge,
 }
 
 

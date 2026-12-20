@@ -238,11 +238,35 @@ class UpdatesConfig:
     last_auto_target: str = ""  # version the automatic install was last tried for (never tried twice: no restart loop)
 
 
+UI_SCALES = (0.75, 1.0, 1.25, 1.5, 2.0, 2.5)
+
+
+def clamp_ui_scale(value) -> float:
+    """A usable interface scale (0.5 - 3.0); anything unreadable means 100 %."""
+    try:
+        v = float(str(value).replace(",", ".").replace("%", ""))
+    except (TypeError, ValueError):
+        return 1.0
+    if v > 10:                      # written as a percentage
+        v /= 100.0
+    return round(min(3.0, max(0.5, v)), 2)
+
+
+@dataclass
+class GpxMergeConfig:
+    output_path: str = ""        # where the merged file is written (remembered until the user changes it)
+    default_format: str = ""     # "" = use the format most of the loaded files have; else one of gpx_merge.FORMATS
+    filters: FilterConfig = field(default_factory=FilterConfig)   # cache types left OUT of the merged file
+
+
 @dataclass
 class GuiConfig:
     theme: str = "dark"          # "dark" | "light" | "system"
     color_theme: str = "blue"
     language: str = ""           # "en" | "cs" | "de"; empty = follow the system language
+    ui_scale: float = 1.0        # size of the whole interface (1.0 = 100 %); applied at the next start
+    console_collapsed: bool = False          # the live console at the bottom is folded away
+    console_auto_hide_in_settings: bool = False   # fold the console away while the settings page is open
 
 
 @dataclass
@@ -372,6 +396,12 @@ class AppConfig:
     filters: FilterConfig = field(default_factory=FilterConfig)
     coords_filters: FilterConfig = field(default_factory=FilterConfig)   # own type filter of the coordinate upload tab
     coords_skip_archived: bool = False       # coordinate upload: leave out caches the GPX marks as archived
+    show_archived_option: bool = False       # show the "Omit archived" choice; hidden = archived caches are always left out
+    ignore_empty_source: bool = False        # Ignore tab: take the caches out of the source list after ignoring them
+    ignore_copy_enabled: bool = False        # Ignore tab: copy the caches to ignore_copy_list_name before they leave the source list
+    ignore_copy_list_name: str = ""          # name of that bookmark list (remembered)
+    last_seen_version: str = ""              # the version whose "what's new" window was shown last
+    gpx_merge: GpxMergeConfig = field(default_factory=GpxMergeConfig)
     gui: GuiConfig = field(default_factory=GuiConfig)
     geodeep_notes: GeodeepNotesConfig = field(default_factory=GeodeepNotesConfig)
     answer_templates: List[AnswerTemplate] = field(default_factory=lambda: [
@@ -421,6 +451,11 @@ class AppConfig:
         while f"{base} {n}" in names:
             n += 1
         return f"{base} {n}"
+
+    @property
+    def skip_archived(self) -> bool:
+        """Whether the coordinate upload leaves out archived caches: always, unless the user chose to see the option."""
+        return bool(self.coords_skip_archived) if self.show_archived_option else True
 
     @property
     def ai_ready(self) -> bool:
@@ -495,6 +530,14 @@ class ConfigManager:
                 "filters": self.config.filters.to_dict(),
                 "coords_filters": self.config.coords_filters.to_dict(),
                 "coords_skip_archived": bool(self.config.coords_skip_archived),
+                "show_archived_option": bool(self.config.show_archived_option),
+                "ignore_empty_source": bool(self.config.ignore_empty_source),
+                "ignore_copy_enabled": bool(self.config.ignore_copy_enabled),
+                "ignore_copy_list_name": self.config.ignore_copy_list_name,
+                "last_seen_version": self.config.last_seen_version,
+                "gpx_merge": {"output_path": self.config.gpx_merge.output_path,
+                              "default_format": self.config.gpx_merge.default_format,
+                              "filters": self.config.gpx_merge.filters.to_dict()},
                 "gui": asdict(self.config.gui),
                 "geodeep_notes": asdict(self.config.geodeep_notes),
                 "answer_templates": [asdict(t) for t in self.config.answer_templates],
@@ -626,7 +669,14 @@ class ConfigManager:
             theme=str(raw_gui.get("theme", "dark")),
             color_theme=str(raw_gui.get("color_theme", "blue")),
             language=str(raw_gui.get("language", "")),
+            ui_scale=clamp_ui_scale(raw_gui.get("ui_scale", 1.0)),
+            console_collapsed=bool(raw_gui.get("console_collapsed", False)),
+            console_auto_hide_in_settings=bool(raw_gui.get("console_auto_hide_in_settings", False)),
         )
+        raw_merge = data.get("gpx_merge", {}) if isinstance(data.get("gpx_merge"), dict) else {}
+        gpx_merge = GpxMergeConfig(output_path=str(raw_merge.get("output_path", "")),
+                                   default_format=str(raw_merge.get("default_format", "")),
+                                   filters=FilterConfig.from_dict(raw_merge.get("filters", {})))
 
         # Geodeep Notes
         raw_geodeep = data.get("geodeep_notes", {})
@@ -721,6 +771,12 @@ class ConfigManager:
             filters=filters,
             coords_filters=coords_filters,
             coords_skip_archived=bool(data.get("coords_skip_archived", False)),
+            show_archived_option=bool(data.get("show_archived_option", False)),
+            ignore_empty_source=bool(data.get("ignore_empty_source", False)),
+            ignore_copy_enabled=bool(data.get("ignore_copy_enabled", False)),
+            ignore_copy_list_name=str(data.get("ignore_copy_list_name", "")),
+            last_seen_version=str(data.get("last_seen_version", "")),
+            gpx_merge=gpx_merge,
             gui=gui,
             geodeep_notes=geodeep_notes,
             answer_templates=ans_templates,
