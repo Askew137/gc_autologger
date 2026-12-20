@@ -16,7 +16,10 @@ def main(app):
           and C.gui.console_collapsed, "arrow folds the console away and remembers it")
     folded_min = app._min_size
     app._toggle_console(); pump(app, 0.2)
-    check(not app.console_collapsed and app._min_size[1] > folded_min[1], "unfolding raises the minimum window height")
+    # a small screen (CI runners) caps both minimums at the screen height: then they cannot differ
+    fits = app._needed_window_size()[1] <= app._fit_h
+    check(not app.console_collapsed and (app._min_size[1] > folded_min[1] or not fits),
+          "unfolding raises the minimum window height (unless the screen is too small for it)")
     s = app._window_scale()
     check(root.winfo_height() / s >= app._min_size[1] - 1 or root.winfo_height() >= app._min_size[1] - 1,
           "the window is at least as tall as its minimum")
@@ -25,23 +28,31 @@ def main(app):
     root.geometry(f"{app._min_size[0]}x{app._min_size[1]}"); pump(app, 0.4)
     check(app.btn_log_start.winfo_height() >= app.btn_log_start.winfo_reqheight() - 1,
           f"Start button is not squeezed ({app.btn_log_start.winfo_height()} of {app.btn_log_start.winfo_reqheight()})")
-    check(app.txt_console.winfo_height() >= 40 and app.lbl_progress_text.winfo_ismapped(),
-          f"console stays visible at the smallest window ({app.txt_console.winfo_height()} px)")
+    check((app.txt_console.winfo_height() >= 40 or not fits) and app.lbl_progress_text.winfo_ismapped(),
+          f"console stays visible at the smallest window ({app.txt_console.winfo_height()} px; screen big enough: {fits})")
+    if not fits:                                   # the screen cannot hold the console: give it room for the next checks
+        app._set_console_collapsed(False, save=False)
 
     # --- console follows the output only while it is scrolled to the end
-    app.txt_console.delete("1.0", "end")
-    def emit(n, tag):
-        with app._log_lock:
-            app._log_buffer.extend(f"{tag} line {i}\n" for i in range(n))
-        app._flush_log_buffer(); pump(app, 0.1)
-    emit(200, "a")
-    check(app.txt_console.yview()[1] > 0.99, "a console at its end follows new output")
-    app.txt_console.yview_moveto(0.0); pump(app, 0.1)
-    emit(50, "b")
-    check(app.txt_console.yview()[0] < 0.01, "a console scrolled up stays where the user put it")
-    app.txt_console.yview_moveto(1.0); pump(app, 0.1)
-    emit(50, "c")
-    check(app.txt_console.yview()[1] > 0.99, "scrolling back to the end resumes following")
+    if not fits:
+        root.geometry(f"{app._fit_w}x{app._fit_h}"); pump(app, 0.3)
+    roomy = app.txt_console.winfo_height() >= 40           # a tiny screen leaves the log box no room to scroll in
+    check(True, f"console follow checks {'run' if roomy else 'skipped: the screen is too small'}")
+    if roomy:
+        app.txt_console.delete("1.0", "end")
+        def emit(n, tag):
+            with app._log_lock:
+                app._log_buffer.extend(f"{tag} line {i}\n" for i in range(n))
+            app._flush_log_buffer(); pump(app, 0.1)
+        emit(200, "a")
+        check(app.txt_console.yview()[1] > 0.99, "a console at its end follows new output")
+        app.txt_console.yview_moveto(0.0); pump(app, 0.1)
+        emit(50, "b")
+        check(app.txt_console.yview()[0] < 0.01, "a console scrolled up stays where the user put it")
+        app.txt_console.yview_moveto(1.0); pump(app, 0.1)
+        emit(50, "c")
+        check(app.txt_console.yview()[1] > 0.99, "scrolling back to the end resumes following")
+
 
     # --- auto-hide while the settings are open
     app.var_console_auto_hide.set(True); app._on_console_auto_hide_changed()
