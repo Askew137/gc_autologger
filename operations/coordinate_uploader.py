@@ -172,7 +172,8 @@ class CoordinateUploader:
                 else:
                     log(f"{prefix} {len(item.extra_finals) + 1} finals in the file: only the main one is uploaded "
                         f"(tick the notes upload to keep the others in the note).", "warning")
-            if mode == self.MODE_UNMODIFIED_ONLY and (upload_coords or (upload_notes and effective_note)):
+            has_final = upload_coords and not getattr(item, "no_final", False)
+            if mode == self.MODE_UNMODIFIED_ONLY and (has_final or (upload_notes and effective_note)):
                 if self.safety.is_cancelled:
                     log(f"Upload cancelled by user at item {idx}/{total}.", "warning")
                     break
@@ -185,9 +186,12 @@ class CoordinateUploader:
                 if self.safety.is_cancelled:
                     log(f"Upload cancelled by user at item {idx}/{total}.", "warning")
                     break
-                if mode == self.MODE_UNMODIFIED_ONLY and user_status and user_status.get("is_coords_modified") is True:
+                if not has_final:
                     coords_status = "SKIPPED"
-                    coords_msg = "Coordinates already modified on web"
+                    coords_msg = "No final in the file"
+                elif mode == self.MODE_UNMODIFIED_ONLY and user_status and user_status.get("is_coords_modified") is True:
+                    coords_status = "SKIPPED"
+                    coords_msg = "Coords already modified"
 
                 if coords_status is None:
                     c_succ, c_msg = self.client.upload_coordinates(item.gccode, item.lat, item.lon)
@@ -235,7 +239,7 @@ class CoordinateUploader:
                 if coords_status == "SUCCESS":
                     log_parts.append(f"✅ Coords updated ({item.lat:.5f}, {item.lon:.5f})")
                 elif coords_status == "SKIPPED":
-                    log_parts.append("⏭️ Coords already modified")
+                    log_parts.append(f"⏭️ {coords_msg}")
                 elif coords_status == "FAILED":
                     log_parts.append(f"❌ Coords failed: {coords_msg}")
 

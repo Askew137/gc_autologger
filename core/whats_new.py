@@ -5,6 +5,24 @@ Add the newest version at the top of NOTES. Texts exist in English and Czech; ot
 from typing import Dict, List, Optional, Tuple
 
 NOTES: Dict[str, Dict[str, List[str]]] = {
+    "2.2.0": {
+        "en": [
+            "Merging GPX files now has two options instead of a list of formats: \"Single coordinates\" (the cache is at the final) and \"As a waypoint\" (the cache stays at its default coordinates and the final is a waypoint). Both can be read by c:geo and GSAK, including the note. The old formats are still available on the command line.",
+            "Caches without a final can be left out of the merged file; their codes are listed in the console.",
+            "When a cache has coordinates only in the text of its note, a window shows them and you choose which of them are the final.",
+            "When the default coordinates needed for the waypoint are missing in the files (Garmin, sometimes c:geo), the app offers to look them up on Geocaching.com.",
+            "Uploading coordinates sends only caches that have a final in the file, so default coordinates are no longer uploaded as corrected ones. Formats with a single position (Garmin, GeoGet, UNI) do not tell the difference; the app warns you before the upload.",
+            "New light theme in sand colours, with readable tabs and buttons.",
+        ],
+        "cs": [
+            "Sloučení GPX má místo seznamu formátů dvě možnosti: „Jediné souřadnice“ (keš leží na finálce) a „Jako waypoint“ (keš zůstane na výchozích souřadnicích a finálka je waypoint). Obojí i s poznámkou přečte c:geo a GSAK. Původní formáty zůstaly v příkazové řádce.",
+            "Keše bez finálky jde ze sloučeného souboru vynechat; jejich kódy vypíše konzole.",
+            "Když má keš souřadnice jen v textu poznámky, ukáže je okno a vy vyberete, které z nich jsou finálka.",
+            "Když v souborech chybí výchozí souřadnice potřebné pro waypoint (Garmin, někdy c:geo), aplikace nabídne, že je dohledá na Geocaching.com.",
+            "Nahrávání souřadnic posílá jen keše, které mají v souboru finálku, takže se výchozí souřadnice už nenahrají jako upravené. Formáty s jedinou polohou (Garmin, GeoGet, UNI) to nerozliší, proto na to aplikace před nahráním upozorní.",
+            "Nový světlý motiv v pískových barvách s čitelnými záložkami a tlačítky.",
+        ],
+    },
     "2.1.1": {
         "en": [
             "New action \"Merge GPX\": load any number of GPX files (FULL, UNI, Garmin, GeoGet, GSAK, Cachly, Pocket Query, c:geo) and save them as one new file; nothing is dropped silently and what a format cannot hold is shown afterwards; cache types you switch off stay out of the new file.",

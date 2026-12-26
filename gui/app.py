@@ -54,6 +54,7 @@ from gui.svg_icon import load_svg, native_image, render_pil
 from gui.reorder import DragReorder
 from gui.help import help_button, section_header
 from gui.list_picker import ListPickerDialog
+from gui.note_finals import NoteFinalsDialog
 from operations.cache_logger import CacheLogger, LOG_TYPE_NAMES, format_answer_message
 from operations.multi_account import run_on_accounts, open_account_client
 from operations.user_copy import UserLogCopier
@@ -96,6 +97,7 @@ class UltimateApp:
         ctk.set_appearance_mode(self.config.gui.theme)
         self._applied_theme = self.config.gui.theme
         ctk.set_default_color_theme(self.config.gui.color_theme)
+        theme.apply_light_widget_colours()
         # interface size: GC_AUTOLOGGER_SCALE (e.g. 1.5, for scripted starts such as Termux) wins over the setting
         self._applied_scale = clamp_ui_scale(os.environ.get("GC_AUTOLOGGER_SCALE") or self.config.gui.ui_scale)
         if self._applied_scale != 1.0:
@@ -388,7 +390,7 @@ class UltimateApp:
         self._tab_icon_refs = getattr(self, "_tab_icon_refs", [])    # keep the images alive
         for tab_name, file in icons.items():
             try:
-                polys = load_svg(os.path.join(folder, f"{file}.svg"), theme.resolve(("#374151", "#e5e7eb")))
+                polys = load_svg(os.path.join(folder, f"{file}.svg"), theme.resolve(("#2d241a", "#e5e7eb")))
                 pil = render_pil(polys, size * 4)
                 img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
                 btn = self.tabview._segmented_button._buttons_dict[tab_name]
@@ -421,16 +423,16 @@ class UltimateApp:
         else:
             self.tab_settings.pack_forget()
             self.tabview.pack(fill="both", expand=True, padx=14, pady=(10, 5))
-        self.btn_settings.configure(fg_color=theme.ACCENT_BLUE if show else "transparent")
+        self.btn_settings.configure(fg_color=theme.HEADER_ICON_BG if show else "transparent")
         self._apply_console_for_settings(show)
         if not show:
             self._check_active_checkpoint()
 
     def _gear_image(self):
-        """The gear for the header (the same vector icon as before on the tab), light on the dark header bar."""
+        """The gear for the header (the same vector icon as before on the tab)."""
         size = 22
         try:
-            polys = load_svg(os.path.join(get_bundle_dir(), "assets", "icons", "tab_settings.svg"), "#e5e7eb")
+            polys = load_svg(os.path.join(get_bundle_dir(), "assets", "icons", "tab_settings.svg"), theme.resolve(theme.HEADER_ICON))
             pil = render_pil(polys, size * 4)
             img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
             self._tab_icon_refs.append(img)
@@ -453,7 +455,7 @@ class UltimateApp:
             title_box,
             text=f"v{APP_VERSION}",
             font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=("#64748b", "#94a3b8")
+            text_color=("#635543", "#94a3b8")
         ).pack(side="left", padx=(6, 0), pady=(4, 0))
 
         # Gear: opens "Config & accounts" (rightmost in the bar)
@@ -565,7 +567,7 @@ class UltimateApp:
             variable=self.coords_mode_var,
             value=CoordinateUploader.MODE_OVERWRITE_ALL
         )
-        self.rad_coords_overwrite.grid(row=1, column=1, columnspan=2, padx=10, pady=(4, 4), sticky="w")
+        self.rad_coords_overwrite.grid(row=1, column=1, padx=10, pady=(4, 8), sticky="w")
 
         self.rad_coords_unmodified = RadioButton(
             self.coords_opt_frame,
@@ -573,7 +575,7 @@ class UltimateApp:
             variable=self.coords_mode_var,
             value=CoordinateUploader.MODE_UNMODIFIED_ONLY
         )
-        self.rad_coords_unmodified.grid(row=2, column=1, columnspan=2, padx=10, pady=(4, 8), sticky="w")
+        self.rad_coords_unmodified.grid(row=1, column=2, padx=15, pady=(4, 8), sticky="w")
         help_button(self.coords_opt_frame, "coords_mode").grid(row=1, column=3, padx=(0, 10), pady=(4, 8), sticky="w")
 
         # Row 3: cache types to upload (own filter, independent of the Logging tab)
@@ -697,16 +699,16 @@ class UltimateApp:
         # Delete mode informational frame (shown only in Delete mode, left-aligned)
         self.frame_delete_info = ctk.CTkFrame(
             self.logger_left_box,
-            fg_color=("#fee2e2", "#3b1d1d"),
+            fg_color=("#f8e0d8", "#3b1d1d"),
             border_width=1,
-            border_color=("#dc2626", "#ef4444"),
+            border_color=theme.ACCENT_RED,
             corner_radius=6
         )
         self.lbl_delete_info = ctk.CTkLabel(
             self.frame_delete_info,
             text=tr("Permanently deletes all your logs on the listed GC codes."),
             font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=("#b91c1c", "#fca5a5"),
+            text_color=("#8f3021", "#fca5a5"),
             justify="left",
             anchor="w"
         )
@@ -1192,7 +1194,6 @@ class UltimateApp:
     def _build_tab_gpx(self):
         self.gpx_merge_files: List[str] = []
         self._gpx_formats: Dict[str, str] = {}
-        self._gpx_manual_format: Optional[str] = None       # picked for this session by the user
         self._gpx_merging = False
 
         # Source bar (the same look as the coordinate upload tab)
@@ -1213,22 +1214,21 @@ class UltimateApp:
         opt.grid_columnconfigure(1, weight=1)
         self.gpx_opt_frame = opt
 
-        ctk.CTkLabel(opt, text=tr("Output format:"), font=ctk.CTkFont(weight="bold")).grid(
-            row=0, column=0, padx=10, pady=(8, 4), sticky="w")
-        fmt_row = ctk.CTkFrame(opt, fg_color="transparent")
-        fmt_row.grid(row=0, column=1, padx=10, pady=(8, 4), sticky="w")
-        self.combo_gpx_format = ctk.CTkComboBox(fmt_row, values=[gpx_merge.FORMAT_LABELS[f] for f in gpx_merge.FORMATS],
-                                                width=160, state="readonly", command=self._on_gpx_format_picked)
-        self.combo_gpx_format.pack(side="left")
-        self.var_gpx_default = ctk.BooleanVar(value=bool(self.config.gpx_merge.default_format))
-        ctk.CTkCheckBox(fmt_row, text=tr("Set as default"), variable=self.var_gpx_default,
-                        command=self._on_gpx_default_toggled).pack(side="left", padx=14)
-        self.lbl_gpx_format_hint = ctk.CTkLabel(fmt_row, text="", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12))
-        self.lbl_gpx_format_hint.pack(side="left")
-        help_button(opt, "gpx_merge").grid(row=0, column=2, padx=(0, 10), pady=(8, 4), sticky="e")
-        self.lbl_gpx_format_desc = ctk.CTkLabel(opt, text="", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12),
-                                                anchor="w", justify="left", wraplength=900)
-        self.lbl_gpx_format_desc.grid(row=1, column=1, columnspan=2, padx=10, pady=(0, 6), sticky="w")
+        ctk.CTkLabel(opt, text=tr("Final coordinates:"), font=ctk.CTkFont(weight="bold")).grid(
+            row=0, column=0, padx=10, pady=(8, 4), sticky="nw")
+        mode_box = ctk.CTkFrame(opt, fg_color="transparent")
+        mode_box.grid(row=0, column=1, padx=10, pady=(8, 6), sticky="w")
+        self.gpx_mode_var = ctk.StringVar(value=self.config.gpx_merge.mode)
+        for col, (value, title) in enumerate((("corrected", tr("Single coordinates")), ("waypoint", tr("As a waypoint")))):
+            RadioButton(mode_box, text=title, variable=self.gpx_mode_var, value=value,
+                        command=self._on_gpx_options_changed).grid(row=0, column=col, padx=(0, 20), sticky="w")
+        help_button(mode_box, "gpx_merge").grid(row=0, column=2, sticky="w")
+        self.var_gpx_skip_no_final = ctk.BooleanVar(value=self.config.gpx_merge.skip_without_final)
+        self.chk_gpx_skip_no_final = ctk.CTkCheckBox(
+            mode_box, text=tr("Leave out caches without a final"), variable=self.var_gpx_skip_no_final,
+            command=self._on_gpx_options_changed)
+        self.chk_gpx_skip_no_final.grid(row=1, column=0, columnspan=3, pady=(8, 0), sticky="w")
+        self._apply_gpx_mode()
 
         self.lbl_gpx_types = ctk.CTkLabel(opt, text=tr("Cache types:"), font=ctk.CTkFont(weight="bold"))
         self.lbl_gpx_types.grid(row=2, column=0, padx=10, pady=(4, 8), sticky="nw")
@@ -1261,64 +1261,25 @@ class UltimateApp:
         self.btn_gpx_merge.pack(side="left", padx=6)
         self.lbl_gpx_result = ctk.CTkLabel(act, text="", text_color=theme.TEXT_MUTED, anchor="w", justify="left")
         self.lbl_gpx_result.pack(side="left", padx=12)
-        self._refresh_gpx_format()
+        self._fit_wrap(self.lbl_gpx_result, margin=190)
 
     def _on_gpx_filter_changed(self):
         self.filter_bar_gpx.refresh()
         self.config_mgr.save()
 
-    def _gpx_format(self) -> str:
-        """The output format: picked now, else the saved default, else the one most of the loaded files have."""
-        if self._gpx_manual_format in gpx_merge.FORMATS:
-            return self._gpx_manual_format
-        if self.config.gpx_merge.default_format in gpx_merge.FORMATS:
-            return self.config.gpx_merge.default_format
-        return gpx_merge.most_common_format(self.gpx_merge_files)
+    def _apply_gpx_mode(self):
+        """Single coordinates: a cache without a final would look like a solved one, so those are always left out.
+        The own choice is kept for the other option."""
+        single = self.gpx_mode_var.get() == "corrected"
+        self.var_gpx_skip_no_final.set(single or self.config.gpx_merge.skip_without_final)
+        self.chk_gpx_skip_no_final.configure(state="disabled" if single else "normal")
 
-    @staticmethod
-    def _gpx_format_description(fmt: str) -> str:
-        if fmt == "full":
-            return tr("FULL: everything the database has - original coordinates on the cache, the final (with the note) as an additional waypoint.")
-        if fmt == "uni":
-            return tr("UNI: cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.")
-        if fmt == "garmin":
-            return tr("Garmin: for loading straight into a GPS - one waypoint per cache at the final coordinates, the note in the short description.")
-        if fmt == "geoget":
-            return tr("GeoGet: for further work in GeoGet - the cache itself without coordinates, the final as an additional waypoint (prefix FZ).")
-        if fmt == "cachly":
-            return tr("Cachly: for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).")
-        return tr("GSAK: for further work in GSAK - final coordinates on the cache, the original ones and the note in GSAK fields.")
-
-    def _refresh_gpx_format(self):
-        fmt = self._gpx_format()
-        self.combo_gpx_format.set(gpx_merge.FORMAT_LABELS[fmt])
-        self.lbl_gpx_format_desc.configure(text=self._gpx_format_description(fmt))
-        if self._gpx_manual_format:
-            hint = ""
-        elif self.config.gpx_merge.default_format:
-            hint = tr("your default")
-        elif self.gpx_merge_files:
-            hint = tr("most of the files are in this format")
-        else:
-            hint = ""
-        self.lbl_gpx_format_hint.configure(text=hint)
-
-    def _on_gpx_format_picked(self, label: str):
-        fmt = next((f for f in gpx_merge.FORMATS if gpx_merge.FORMAT_LABELS[f] == label), None)
-        if not fmt:
-            return
-        self._gpx_manual_format = fmt
-        if self.var_gpx_default.get():
-            self.config.gpx_merge.default_format = fmt
-            self.config_mgr.save()
-        self._refresh_gpx_format()
-
-    def _on_gpx_default_toggled(self):
-        self.config.gpx_merge.default_format = self._gpx_format() if self.var_gpx_default.get() else ""
+    def _on_gpx_options_changed(self):
+        if self.config.gpx_merge.mode == "waypoint":        # in the other mode the box is not the user's choice
+            self.config.gpx_merge.skip_without_final = bool(self.var_gpx_skip_no_final.get())
+        self.config.gpx_merge.mode = self.gpx_mode_var.get()
+        self._apply_gpx_mode()
         self.config_mgr.save()
-        if not self.var_gpx_default.get():
-            self._gpx_manual_format = None
-        self._refresh_gpx_format()
 
     def _gpx_add_paths(self, paths: List[str]):
         for path in paths:
@@ -1362,7 +1323,6 @@ class UltimateApp:
         else:
             text = tr("No files loaded.")
         self.lbl_gpx_files.configure(text=text)
-        self._refresh_gpx_format()
 
     def _gpx_read_entry(self):
         """Paths typed or pasted into the source box (files or folders, separated by ';') replace the list."""
@@ -1389,15 +1349,14 @@ class UltimateApp:
             self.config_mgr.save()
 
     def _gpx_suggested_name(self) -> str:
-        """Name offered in the 'Save as' dialog: <name of the last output>_<FORMAT>, without the extension (the dialog adds
+        """Name offered in the 'Save as' dialog: <name of the last output>_FINAL / _WAYPOINT, without the extension (the dialog adds
         .gpx itself - with the extension here macOS showed it twice)."""
         stem = os.path.splitext(os.path.basename(self.entry_gpx_output.get().strip()))[0] or "merged"
-        for f in gpx_merge.FORMATS:                              # not _FULL_GARMIN after two merges in a row
-            suffix = "_" + gpx_merge.FORMAT_LABELS[f].upper()
+        for suffix in ["_FINAL", "_WAYPOINT"] + ["_" + gpx_merge.FORMAT_LABELS[f].upper() for f in gpx_merge.FORMATS]:
             if stem.upper().endswith(suffix) and len(stem) > len(suffix):
                 stem = stem[:-len(suffix)]
                 break
-        return f"{stem}_{gpx_merge.FORMAT_LABELS[self._gpx_format()].upper()}"
+        return stem + ("_WAYPOINT" if self.config.gpx_merge.mode == "waypoint" else "_FINAL")
 
     def _gpx_browse_output(self):
         current = self.entry_gpx_output.get().strip()
@@ -1426,16 +1385,78 @@ class UltimateApp:
         if os.path.exists(output) and not messagebox.askyesno(
                 tr("Merge GPX"), tr("The file already exists:\n{path}\nOverwrite it?", path=output), parent=self.root):
             return
-        fmt, files = self._gpx_format(), list(self.gpx_merge_files)
+        fmt, files = self.config.gpx_merge.mode, list(self.gpx_merge_files)
+        skip_no_final = fmt == "corrected" or self.config.gpx_merge.skip_without_final
         excluded = list(self.config.gpx_merge.filters.excluded_types)   # snapshot for this run
         self._gpx_merging = True
         self.btn_gpx_merge.configure(state="disabled")
         self.lbl_gpx_result.configure(text=tr("Merging..."), text_color=theme.TEXT_MUTED)
 
+        def in_main_thread(ask, default):
+            """The merge runs in a worker thread; a dialog has to run in the main one and the merge waits for the answer."""
+            answer, done = [default], threading.Event()
+
+            def show():
+                try:
+                    answer[0] = ask()
+                finally:
+                    done.set()
+            self.root.after(0, show)
+            done.wait()
+            return answer[0]
+
+        def pick_from_notes(found):
+            return in_main_thread(lambda: NoteFinalsDialog(self.root, found).ask(), [])
+
+        def confirm_listings(n):
+            minutes = max(1, round(n / 60))                 # about a second per cache
+            text = tr(
+                "The files have only the final of {n} caches, not their default coordinates. To write the final as a waypoint, the default coordinates have to be looked up on Geocaching.com (about {minutes} min).\n\nLook them up?\n\nNo - the merge is cancelled. Without looking up, choose \"Single coordinates\".",
+                n=n, minutes=minutes)
+            return in_main_thread(lambda: messagebox.askyesno(tr("Merge GPX"), text, parent=self.root), False)
+
+        note_mark = tr("Final coordinates taken from the text of this note.")
+        account = self.config_mgr.get_account_by_username(self.acc_combo.get()) or self.config_mgr.get_default_account()
+
+        def listings(codes):
+            """Called by the merge only when some positions cannot be decided from the files: logs in when necessary."""
+            client = getattr(self, "client", None)
+            if client is None:
+                return None
+            if not client.is_logged_in():
+                if self.is_running or not account:
+                    return None
+                self.log(f"Logging in as {account.username}...", "info")
+                ok, msg = client.switch_account(account.username, account.password)
+                self.root.after(0, lambda: self._update_status_badge(
+                    ok, tr("● Connected as {username}", username=account.username) if ok else tr("● Not connected")))
+                if not ok:
+                    self.log(f"Login failed: {msg}", "warning")
+                    return None
+            stop = threading.Event()
+
+            def stop_button(on: bool):
+                self.btn_gpx_merge.configure(**({"text": tr("Stop looking up"), "state": "normal", "command": stop.set} if on else
+                                                {"text": tr("Merge"), "state": "disabled", "command": self._gpx_run_merge}))
+
+            def on_progress(done, total):
+                self.root.after(0, lambda: self.lbl_gpx_result.configure(
+                    text=tr("Looking up the default coordinates: {done} of {total}", done=done, total=total)))
+            self.root.after(0, lambda: stop_button(True))
+            try:
+                return gpx_merge.listing_coordinates(client, codes, on_progress, stop.is_set)
+            finally:
+                self.root.after(0, lambda: stop_button(False))
+
         def worker():
             try:
-                res = gpx_merge.merge_gpx_files(files, output, fmt, log=self.log, excluded_types=excluded)
+                res = gpx_merge.merge_gpx_files(files, output, fmt, log=self.log, excluded_types=excluded,
+                                                skip_without_final=skip_no_final,
+                                                pick_from_notes=pick_from_notes, note_mark=note_mark,
+                                                listings=listings, confirm_listings=confirm_listings)
                 self.root.after(0, lambda: self._gpx_merge_done(res, None))
+            except gpx_merge.MergeCancelled:
+                self.root.after(0, lambda: self._gpx_merge_done(None, tr("The merge was cancelled, nothing was written.")))
             except Exception as exc:
                 self.root.after(0, lambda e=str(exc): self._gpx_merge_done(None, e))
 
@@ -1446,7 +1467,7 @@ class UltimateApp:
         self.btn_gpx_merge.configure(state="normal")
         if error or res is None:
             self.lbl_gpx_result.configure(text=error or "", text_color=theme.ACCENT_RED)
-            self.log(f"GPX merge failed: {error}", "warning")
+            self.log(f"GPX merge: {error}", "warning")
             return
         text = tr("Saved {count} caches from {files} file(s) to {path}.", count=res.waypoints_written, files=res.files,
                   path=res.output_path)
@@ -1454,16 +1475,21 @@ class UltimateApp:
             text += " " + tr("{count} duplicate(s) merged.", count=res.duplicates)
         if res.filtered_out:
             text += " " + tr("{count} omitted by the cache type filter.", count=res.filtered_out)
+        if res.from_note:
+            text += " " + tr("Final taken from the note: {count}.", count=len(res.from_note))
+        if res.no_final:
+            text += " " + tr("{count} without a final left out.", count=len(res.no_final))
         if res.skipped_files:
             text += " " + tr("{count} file(s) could not be read.", count=len(res.skipped_files))
         self.lbl_gpx_result.configure(text=text, text_color=theme.ACCENT_GREEN)
         self.log(f"GPX merge: {text}", "success")
-        if res.warnings:
-            # the user must know what the chosen format could not hold
-            messagebox.showwarning(
-                tr("Merge GPX"),
-                tr("Saved, but the {format} format cannot hold everything:", format=gpx_merge.FORMAT_LABELS[res.fmt])
-                + "\n\n" + "\n".join(f"• {tr(text, **values)}" for text, values in res.warning_data), parent=self.root)
+        notes = [tr(text, **values) for text, values in res.warning_data]
+        if res.no_final_in_note:
+            notes.insert(0, tr("{n} of the caches left out have some coordinates in the text of their note - maybe the final. "
+                               "Their codes are in the console.", n=len(res.no_final_in_note)))
+        if notes:
+            messagebox.showinfo(tr("Merge GPX"), tr("Saved. Good to know:") + "\n\n" + "\n".join(f"• {n}" for n in notes),
+                                parent=self.root)
 
     def _resolve_copy_list(self, name: str) -> Optional[Tuple[str, str]]:
         """(reference code, name) of the bookmark list to copy to; offers to create it when it does not exist yet.
@@ -1672,8 +1698,8 @@ class UltimateApp:
             hdr_frame,
             text=tr("Current version: v{APP_VERSION}", APP_VERSION=APP_VERSION),
             font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=("#e2e8f0", "#1e293b"),
-            text_color=("#475569", "#94a3b8"),
+            fg_color=("#ece1d0", "#1e293b"),
+            text_color=("#635543", "#94a3b8"),
             corner_radius=4,
             padx=8,
             pady=2
@@ -1713,9 +1739,9 @@ class UltimateApp:
         # Dynamic Card for Available Update (hidden initially)
         self.frame_update_available = ctk.CTkFrame(
             updates_content,
-            fg_color=("#e0f2fe", "#132338"),
+            fg_color=("#e3ecea", "#132338"),
             border_width=1,
-            border_color=("#0284c7", "#0284c7"),
+            border_color=("#2f5d62", "#0284c7"),
             corner_radius=6
         )
 
@@ -1726,7 +1752,7 @@ class UltimateApp:
             up_card_pad,
             text=tr("New version available!"),
             font=ctk.CTkFont(size=13, weight="bold"),
-            text_color=("#0369a1", "#38bdf8"),
+            text_color=("#23474b", "#38bdf8"),
             anchor="w"
         )
         self.lbl_update_title.pack(anchor="w", pady=(0, 4))
@@ -1735,7 +1761,7 @@ class UltimateApp:
             up_card_pad,
             text="",
             font=ctk.CTkFont(size=12),
-            text_color=("#0c4a6e", "#bae6fd"),
+            text_color=("#23474b", "#bae6fd"),
             anchor="w",
             justify="left"
         )
@@ -1760,8 +1786,8 @@ class UltimateApp:
             btn_action_row,
             text=tr("Release notes on GitHub"),
             height=34,
-            fg_color="#475569",
-            hover_color="#334155",
+            fg_color=("#75664f", "#475569"),
+            hover_color=("#5e523f", "#334155"),
             command=self._open_release_notes_url
         )
         self.btn_view_release_web.pack(side="left", padx=(0, 8))
@@ -1771,8 +1797,8 @@ class UltimateApp:
             text=tr("Restart application now"),
             font=ctk.CTkFont(weight="bold"),
             height=34,
-            fg_color="#0284c7",
-            hover_color="#0369a1",
+            fg_color=("#2f5d62", "#0284c7"),
+            hover_color=("#23474b", "#0369a1"),
             command=self._on_restart_app_clicked
         )
         # Not packed yet, packed when install finishes
@@ -1784,7 +1810,7 @@ class UltimateApp:
             self.frame_update_progress,
             text="",
             font=ctk.CTkFont(size=12),
-            text_color=("#1e293b", "#e2e8f0"),
+            text_color=("#2d241a", "#e2e8f0"),
             anchor="w"
         )
         self.lbl_update_progress.pack(anchor="w", pady=(2, 4))
@@ -2902,6 +2928,11 @@ class UltimateApp:
             if skip_archived:
                 waypoints = omit_archived(waypoints)[0]
             f_cfg = copy.deepcopy(self.config.coords_filters)  # snapshot: toggling icons mid-run must not change this run
+            unknown = sum(w.original is None and not w.no_final and not f_cfg.is_excluded(w.cache_type) for w in waypoints)
+            if upload_coords and unknown and not messagebox.askokcancel(tr("Upload"), tr(
+                    "The file has only one position of {n} caches (e.g. the Garmin format), so it cannot be told whether it is the final. The coordinates of all of them will be uploaded, even where they are just the default ones.\n\nContinue?", n=unknown),
+                    icon="warning", parent=self.root):
+                return
 
         session = RunSession(
             self.checkpoint_mgr, "coords", [w.gccode for w in waypoints], [active] + [a.username for a in extras],
@@ -4174,7 +4205,7 @@ class UltimateApp:
             if hasattr(self, "lbl_update_status"):
                 self.lbl_update_status.configure(
                     text=tr("Update available: v{version} (released {published_at})", version=info.version, published_at=info.published_at),
-                    text_color=("#0369a1", "#38bdf8")
+                    text_color=("#23474b", "#38bdf8")
                 )
 
             if hasattr(self, "frame_update_available"):
@@ -4216,7 +4247,7 @@ class UltimateApp:
         self.btn_install_update.configure(state="disabled", text=tr("Preparing..."))
         self.frame_update_progress.pack(fill="x", pady=(8, 2))
         self.progress_bar_update.set(0)
-        self.lbl_update_progress.configure(text=tr("Starting download from GitHub..."), text_color=("#1e293b", "#e2e8f0"))
+        self.lbl_update_progress.configure(text=tr("Starting download from GitHub..."), text_color=("#2d241a", "#e2e8f0"))
 
         def _progress_cb(pct: float, msg: str):
             if hasattr(self, "root") and self.root:
@@ -4239,7 +4270,7 @@ class UltimateApp:
         self._is_installing_update = False
         if success:
             if hasattr(self, "lbl_update_progress"):
-                self.lbl_update_progress.configure(text=f"{msg}", text_color=("#15803d", "#4ade80"))
+                self.lbl_update_progress.configure(text=f"{msg}", text_color=("#3a5b1d", "#4ade80"))
             if hasattr(self, "progress_bar_update"):
                 self.progress_bar_update.set(1.0)
             if hasattr(self, "btn_install_update"):

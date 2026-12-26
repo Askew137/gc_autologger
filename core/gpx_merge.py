@@ -1,7 +1,19 @@
 """
-Merge any number of GPX files into ONE new GPX file in one of the six "Geodeep" flavours.
+Merge any number of GPX files into ONE new GPX file.
 
-The flavours (see FORMATS) differ in where they keep the original coordinates (O), the final / corrected
+The two outputs the app offers (MODES) are written the way c:geo itself writes and reads a GPX file (checked against its
+GPXParser / GpxSerializer), and GSAK understands the same fields:
+
+  CORRECTED  cache waypoint at F, O in gsak:LatBeforeCorrect / LonBeforeCorrect AND in an "Original Coordinates" waypoint
+             (either makes c:geo treat the coordinates as corrected); no "Final" waypoint
+  WAYPOINT   cache waypoint at O, ONE user-defined "Final Location" waypoint at F
+
+Both keep the personal note in gsak:GcNote - the only field c:geo reads it from (a note in the short description or in the
+comment of the final is not a personal note there) - and leave out the logs of other people, which are most of the size of
+a c:geo export. Further finals at other coordinates are written into the note. A file says what the final is in several
+ways, best first: the cache was moved (O is known and differs), a "Final" waypoint, a note that contains the position.
+
+The older outputs (FORMATS, command line only) are the six "Geodeep" flavours. They differ in where they keep the original coordinates (O), the final / corrected
 coordinates (F) and the personal note (N) of a cache:
 
   FULL    cache waypoint at O, child waypoint FZ<code> ("Final Location") at F with the note in <cmt>
@@ -27,9 +39,11 @@ from __future__ import annotations
 
 import copy
 import html
+import math
 import os
 import re
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass, field
@@ -37,13 +51,21 @@ from datetime import datetime, timezone
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from core.cache_types import classify_any
+from core.gpx_parser import (_COORDS_IN_TEXT, _FINAL_BAD, _FINAL_CHECKED, clean_note_text, coords_in_text, format_coords_dm,
+                             same_place)
 
+MODES = ("corrected", "waypoint")
 FORMATS = ("full", "uni", "garmin", "geoget", "gsak", "cachly")
-FORMAT_LABELS = {"full": "FULL", "uni": "UNI", "garmin": "Garmin", "geoget": "GeoGet", "gsak": "GSAK", "cachly": "Cachly"}
+FORMAT_LABELS = {"full": "FULL", "uni": "UNI", "garmin": "Garmin", "geoget": "GeoGet", "gsak": "GSAK", "cachly": "Cachly",
+                 "cgeo": "c:geo", "corrected": "Corrected coordinates", "waypoint": "Final as a waypoint"}
 
 GPX_NS = "http://www.topografix.com/GPX/1/0"          # every flavour is a GPX 1.0 file
 GROUNDSPEAK_NS = "http://www.groundspeak.com/cache/1/0/1"
 GSAK_NS = "http://www.gsak.net/xmlv1/6"
+CGEO_NS = "http://www.cgeo.org/wptext/1/0"
+FINAL_MARK = "PositionIsFinal"      # our own element: the cache is at the final, its default coordinates are not known
+_MARK_TAG = "{urn:gc-autologger}" + FINAL_MARK
+_SINGLE_POSITION = ("garmin", "cachly", "geoget", "uni")       # flavours without default coordinates
 _XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
 _SCHEMA_LOCATION = ("http://www.topografix.com/GPX/1/0 http://www.topografix.com/GPX/1/0/gpx.xsd "
                     "http://www.groundspeak.com/cache/1/0/1 http://www.groundspeak.com/cache/1/0/1/cache.xsd")
@@ -71,10 +93,32 @@ class MergeResult:
     extra_waypoints: int = 0            # all other waypoints written (final children, parking, stages, ...)
     duplicates: int = 0                 # GC codes found more than once (merged into one record)
     converted_files: int = 0            # files that were not in the target flavour
+    no_final: List[str] = field(default_factory=list)          # left out: no final coordinates in any file
+    from_note: List[str] = field(default_factory=list)         # final taken from the text of the note (see pick_from_notes)
+    no_final_in_note: List[str] = field(default_factory=list)  # those of them whose note contains some coordinates
+    original_from_listing: List[str] = field(default_factory=list)   # original coordinates read from the web
+    final_at_listing: List[str] = field(default_factory=list)        # compared with the web: the final is at the default coordinates
+    unsure: List[str] = field(default_factory=list)                  # not known whether the position is the final or the default one
     filtered_out: int = 0               # caches left out because of their type (with their additional waypoints)
     skipped_files: List[Tuple[str, str]] = field(default_factory=list)   # (path, reason)
     warnings: List[str] = field(default_factory=list)                    # information that could not be kept
     warning_data: List[Tuple[str, Dict[str, object]]] = field(default_factory=list)   # (template, values): for translating
+
+
+@dataclass
+class NoteFinal:
+    """A cache whose final no file states, only the text of its note has some coordinates."""
+    code: str
+    name: str
+    point: Point                        # the coordinates to use
+    distance: Optional[float]           # metres from the cache
+    note: str
+    doubt: str = ""                     # "" | "bad" (the note calls them wrong) | "far" | "several" (more coordinates)
+
+
+PickFn = Callable[[List[NoteFinal]], Iterable[str]]
+# GC codes -> default coordinates in their listings (None = could not be read); None instead of the dict = not logged in
+ListingFn = Callable[[List[str]], Optional[Dict[str, Optional[Point]]]]
 
 
 # ------------------------------------------------------------------ detection
@@ -123,6 +167,8 @@ def _scan(path: str) -> _Scan:
         scan.fmt = flavour.group(1).lower()
     elif re.search(r"<desc>\s*(?:<!\[CDATA\[)?\s*FINAL \(import\)", text, re.IGNORECASE):
         scan.fmt = "cachly"          # the export for the Cachly app: no header, every waypoint "FINAL (import)"
+    elif "c:geo" in creator or "cgeo.org" in creator or "gc autologger" in creator:
+        scan.fmt = "cgeo"            # GSAK fields + its own ones; the merged files of this app look the same
     elif "gsak" in creator:
         scan.fmt = "gsak"
     elif "garmin" in creator:
@@ -142,20 +188,11 @@ def _scan(path: str) -> _Scan:
 
 
 def detect_format(path: str) -> str:
-    """One of FORMATS. Never raises: an unreadable or malformed file is "full" (the generic structure)."""
+    """One of FORMATS or "cgeo". Never raises: an unreadable or malformed file is "full" (the generic structure)."""
     try:
         return _scan(str(path)).fmt
     except Exception:
         return "full"
-
-
-def most_common_format(paths: Sequence[str]) -> str:
-    """The flavour most of the files are in; ties go to the earlier one in FORMATS; no files -> "full"."""
-    counts = Counter(detect_format(p) for p in paths)
-    if not counts:
-        return "full"
-    best = max(counts.values())
-    return next(f for f in FORMATS if counts.get(f, 0) == best)
 
 
 # ------------------------------------------------------------------ XML helpers
@@ -241,7 +278,7 @@ def _wpt_point(w: ET.Element) -> Optional[Point]:
 def _close(a: Optional[Point], b: Optional[Point]) -> bool:
     if a is None or b is None:
         return a is None and b is None
-    return abs(a[0] - b[0]) < 1e-7 and abs(a[1] - b[1]) < 1e-7
+    return same_place(a, b)
 
 
 def _unescape(text: str) -> str:
@@ -290,6 +327,8 @@ class _Contrib:
     score: Tuple[int, int] = (0, 0)
     ext_left: bool = False              # gsak:/cgeo: extension data besides coordinates and note
     short_real: bool = False            # a genuine (non-note) short description in the base
+    maybe_final: bool = False                   # no final stated, but the note calls this position the final
+    single: bool = False                        # the file does not tell the final from the default coordinates
 
 
 def _is_final_child(w: ET.Element) -> bool:
@@ -374,29 +413,70 @@ def _score(base: ET.Element) -> Tuple[int, int]:
     return (sum(1 for _ in base.iter()), sum(len(e.text or "") for e in base.iter()))
 
 
+def _main_final(finals: List[ET.Element]) -> Optional[ET.Element]:
+    """The final to use when a cache has several (the same choice as gpx_parser._pick_main_final)."""
+    def score(e: ET.Element) -> int:
+        text = clean_note_text(_ctext(e, "cmt")) or _ctext(e, "desc")
+        return (10 if _FINAL_CHECKED.search(text) else 0) - (10 if _FINAL_BAD.search(text.split("\n", 1)[0]) else 0)
+    best = max((score(e) for e in finals), default=0)
+    return next((e for e in reversed(finals) if score(e) == best), None)
+
+
+_FINAL_WORD = re.compile(r"fin[aá]l|\b(?:fin|fn)\b", re.IGNORECASE)
+
+
+def _note_points(note: str) -> List[Tuple[Point, bool, bool]]:
+    """The different coordinates in a note, in order: (point, introduced by "Final" / "FN", called wrong)."""
+    found: List[Tuple[Point, bool, bool]] = []
+    end = 0
+    for m in _COORDS_IN_TEXT.finditer(note):
+        before, end = note[end:m.start()], m.end()
+        line = before.rsplit("\n", 1)[-1] + note[m.end():].split("\n", 1)[0]
+        for p in coords_in_text(m.group(0)):
+            named, bad = bool(_FINAL_WORD.search(before[-60:])), bool(_FINAL_BAD.search(line))
+            same = next((i for i, f in enumerate(found) if _close(p, f[0])), None)
+            if same is None:
+                found.append((p, named, bad))
+            else:
+                found[same] = (found[same][0], found[same][1] or named, found[same][2] or bad)
+    return found
+
+
+def _confirmed_by_note(here: Point, note: str) -> bool:
+    """Does the note say that an unmarked position is the final? Notes also have the start of a calculation or stations,
+    so it must be the one called final; without such a word the last one."""
+    found = _note_points(note)
+    candidates = [f for f in found if f[1]] or found[-1:]
+    return any(_close(here, p) and not bad for p, _, bad in candidates)
+
+
 def _build_contrib(code: str, w: ET.Element, children: List[_Child], flavour: str, order: int) -> _Contrib:
+    marks = w.findall(_MARK_TAG)
+    for mark in marks:
+        w.remove(mark)
     raw = copy.deepcopy(w)
     base, notes, before, ext_left = _normalise_base(w, flavour)
     here = _wpt_point(w)
 
-    final_child = orig_child = None
-    extras: List[ET.Element] = []
-    for ch in children:
-        e = ch.elem
-        pt = _wpt_point(e)
-        if final_child is None and pt is not None and _is_final_child(e) and not _is_orig_child(e):
-            final_child = e
-        elif orig_child is None and pt is not None and _is_orig_child(e):
-            orig_child = e
-        else:
-            extras.append((order, e))
+    orig_child = next((ch.elem for ch in children if _is_orig_child(ch.elem) and _wpt_point(ch.elem)), None)
+    original = before or (_wpt_point(orig_child) if orig_child is not None else None)
+    moved = original is not None and here is not None and not _close(original, here)
+    finals = [ch.elem for ch in children if _is_final_child(ch.elem) and not _is_orig_child(ch.elem) and _wpt_point(ch.elem)]
+    if moved:
+        # the user put the cache itself on the corrected coordinates: that is the final. c:geo turns every coordinate in
+        # the personal note into a waypoint, so a "Final" somewhere else is an earlier try or another point of the note.
+        final_child = next((e for e in finals if _close(_wpt_point(e), here)), None)
+    else:
+        final_child = _main_final(finals)
+    extras = [(order, ch.elem) for ch in children if ch.elem is not final_child and ch.elem is not orig_child]
 
-    c = _Contrib(code=code, flavour=flavour, order=order, raw=raw, base=base, extras=extras, ext_left=ext_left)
+    c = _Contrib(code=code, flavour=flavour, order=order, raw=raw, base=base, extras=extras, ext_left=ext_left,
+                 single=bool(marks) or flavour in _SINGLE_POSITION)
     if final_child is not None:
         c.final = _wpt_point(final_child)
         c.final_elem = final_child
-        # in a FULL file the cache waypoint holds the original coordinates; elsewhere (UNI, GEOGET ...) they are unknown
-        c.orig = before or (_wpt_point(orig_child) if orig_child is not None else None) or (here if flavour == "full" else None)
+        # a cache waypoint that is not at the final holds the original coordinates; one that is (UNI) says nothing about them
+        c.orig = original or (here if flavour == "full" or not _close(here, c.final) else None)
         if orig_child is not None:
             c.orig_elem = orig_child
         cmt = _child(final_child, "cmt")
@@ -405,19 +485,20 @@ def _build_contrib(code: str, w: ET.Element, children: List[_Child], flavour: st
             desc = _ctext(final_child, "desc")
             if desc and desc.upper() not in ("FINAL LOCATION", "FINAL", "FINÁLKA"):
                 fcmt = desc
-    elif before is not None and here is not None:
+    elif original is not None and here is not None and (moved or flavour != "cgeo"):
         fcmt = ""
-        c.final, c.orig = here, before
-    elif orig_child is not None:
-        fcmt = ""
-        c.final, c.orig = here, _wpt_point(orig_child)
+        c.final, c.orig = here, original
         c.orig_elem = orig_child
     elif flavour in ("cachly", "garmin") and here is not None and (flavour == "cachly" or notes):
         fcmt = ""
         c.final = here                      # every waypoint of a Cachly file is described as "FINAL (import)"
-    else:
+    elif marks and here is not None and original is None:
         fcmt = ""
-        c.plain = here or before
+        c.final = here                      # merged from a file with a single position per cache
+    else:
+        fcmt = ""                           # (c:geo: "corrected" to the very same coordinates is no final either)
+        c.plain = here or original
+        c.maybe_final = here is not None and original is None and any(_confirmed_by_note(here, _unescape(n)) for n in notes)
     if c.final is None and c.orig is not None:
         c.plain, c.orig = c.orig, None
 
@@ -434,7 +515,21 @@ def _build_contrib(code: str, w: ET.Element, children: List[_Child], flavour: st
     return c
 
 
-def _read_file(path: str, flavour: str, order: int):
+def _drop_logs(w: ET.Element) -> bool:
+    """Remove the logs of other people (the note GSAK keeps as a log stays); True when there were some."""
+    dropped = False
+    cache = _cache_elem(w)
+    for logs in [c for c in cache if _local(c.tag) == "logs"] if cache is not None else []:
+        for log in list(logs):
+            if log.get("id") != "-2" and _ctext(log, "finder").upper() != "GSAK":
+                logs.remove(log)
+                dropped = True
+        if len(logs) == 0:
+            cache.remove(logs)
+    return dropped
+
+
+def _read_file(path: str, flavour: str, order: int, keep_logs: bool = True):
     """(contributions {code: _Contrib}, [children that belong to no cache of this file]); raises on bad XML."""
     try:
         root = ET.parse(path).getroot()
@@ -450,6 +545,8 @@ def _read_file(path: str, flavour: str, order: int):
     for w in root:
         if _local(w.tag) != "wpt":
             continue
+        if not keep_logs:
+            _drop_logs(w)
         e = copy.deepcopy(w)
         _retag(e, src_ns)
         m = _GC_RE.match(_ctext(e, "name").upper())
@@ -646,7 +743,7 @@ def _emit_cache(rec: _Record, target: str, stats: Counter) -> List[ET.Element]:
 
     # verbatim copy: a contribution of the target flavour that says exactly what the record says
     for c in sorted(rec.contribs, key=lambda c: (c.score, c.order), reverse=True):
-        if (c.flavour == target and c.score >= best.score and _close(c.final, F) and _close(c.orig, O)
+        if ((c.flavour == target or (c.flavour, target) == ("cgeo", "gsak")) and c.score >= best.score and _close(c.final, F) and _close(c.orig, O)
                 and (F is not None or _close(c.plain, C)) and _norm(c.note) == _norm(N)):
             out.append(copy.deepcopy(c.raw))
             for part in (c.final_elem, c.orig_elem):
@@ -730,6 +827,96 @@ def _emit_cache(rec: _Record, target: str, stats: Counter) -> List[ET.Element]:
     return out
 
 
+def _child_wpt(rec: _Record, taken: set, prefixes: Iterable[str], pt: Point, name: str, kind: str, note: str, user: bool) -> ET.Element:
+    """An additional waypoint exactly as c:geo writes it. Its name is a prefix unique within the cache + the GC code."""
+    prefix = next(p for p in prefixes if p + rec.code[2:] not in taken)
+    taken.add(prefix + rec.code[2:])
+    w = ET.Element(_q(GPX_NS, "wpt"))
+    _set_coords(w, pt)
+    for tag, text in (("name", prefix + rec.code[2:]), ("cmt", note), ("desc", name), ("sym", kind), ("type", "Waypoint|" + kind)):
+        _sub(w, _q(GPX_NS, tag), text)
+    ext = _sub(w, _q(GSAK_NS, "wptExtension"), None)
+    _sub(ext, _q(GSAK_NS, "Parent"), rec.code)
+    if user:                                     # c:geo keeps only user-defined waypoints when the cache is refreshed
+        _sub(ext, _q(GSAK_NS, "Child_ByGSAK"), "true")
+        _sub(w, _q(CGEO_NS, "userdefined"), "true")
+    return w
+
+
+# the name c:geo gives a waypoint it made from the note
+_CGEO_AUTO_NAME = re.compile(r"(personal note|persönliche notiz|osobní poznámka|osobná poznámka)\s*\d+", re.IGNORECASE)
+
+
+def _new_in_comment(comment: str, note: str, final: Point) -> str:
+    """The lines of the final's comment that say something the note and the final itself do not."""
+    have, new = _norm(note), []
+    for line in comment.splitlines():
+        points = coords_in_text(line)
+        rest = _COORDS_IN_TEXT.sub("", line).strip(" '´`.,:;-") if points and all(_close(p, final) for p in points) else line
+        if re.search(r"\w", rest) and _norm(line) not in have and not _CGEO_AUTO_NAME.fullmatch(line.strip()):
+            new.append(line)
+    return "\n".join(new)
+
+
+def _from_single_position(rec: _Record) -> bool:
+    return any(c.single and _close(c.final, rec.final) for c in rec.contribs)
+
+
+def _emit_mode(rec: _Record, mode: str, stats: Counter) -> List[ET.Element]:
+    """The waypoints of one cache in one of the two MODES (see the module docstring)."""
+    F, O = rec.final, rec.orig
+    w = copy.deepcopy(rec.best.base)
+    note = rec.note
+    lines: List[str] = []
+
+    if F is not None:
+        # finals at other coordinates and the comment of the final: into the note, unless it already says so
+        known = [F, O] + coords_in_text(note)
+        for e in (e for e in rec.extras if _is_final_child(e) and _wpt_point(e)):
+            pt = _wpt_point(e)
+            if not any(_close(pt, k) for k in known if k is not None):
+                known.append(pt)
+                text = " ".join(clean_note_text(_ctext(e, "cmt")).split())
+                lines.append(f"Final {len(lines) + 2}: {format_coords_dm(*pt)}" + (f" ({text})" if text else ""))
+        if lines:
+            stats["finals_to_note"] += 1
+    comment = next((clean_note_text(c.final_cmt) for c in reversed(rec.contribs) if c.final_cmt and _close(c.final, F)), "")
+    if comment and mode == "corrected":
+        comment = _new_in_comment(comment, note, F)
+        if comment:
+            lines.insert(0, "Final: " + comment)
+    note = "\n".join(([note] if note else []) + lines)
+
+    _set_coords(w, (O if mode == "waypoint" else None) or F or rec.plain)
+    ext = _child(w, "wptExtension", _is_gsak)
+    if ext is None and (note or (O is not None and mode == "corrected")):
+        cache = _cache_elem(w)
+        ext = ET.Element(_q(GSAK_NS, "wptExtension"))
+        w.insert(list(w).index(cache) + 1 if cache is not None else len(w), ext)
+    if note:
+        _sub(ext, _q(_ns(ext.tag), "GcNote"), note)
+
+    out = [w]
+    extras = [e for e in rec.extras if not _is_final_child(e) and not _is_orig_child(e)
+              and not (F is not None and _close(_wpt_point(e), F) and _is_user_defined(e))]     # a second copy of the final
+    taken = {_ctext(e, "name").upper() for e in extras}
+    if F is not None and mode == "waypoint":
+        out.append(_child_wpt(rec, taken, ["FZ"] + [f"F{i}" for i in range(1, 100)], F, "Final", "Final Location", comment, True))
+    elif F is not None and O is not None and not _close(O, F):      # a final at the default coordinates corrects nothing
+        _sub(ext, _q(_ns(ext.tag), "LatBeforeCorrect"), _fmt_coord(O[0]))
+        _sub(ext, _q(_ns(ext.tag), "LonBeforeCorrect"), _fmt_coord(O[1]))
+        out.append(_child_wpt(rec, taken, [f"{i:02d}" for i in range(100)] + ["OC"], O, "Original Coordinates",
+                              "Original Coordinates", "", False))
+    if F is not None and O is None and _from_single_position(rec):
+        ET.SubElement(w, _MARK_TAG)
+    return out + [copy.deepcopy(e) for e in extras]
+
+
+def _is_user_defined(e: ET.Element) -> bool:
+    return (_ctext(e, "userdefined").lower() == "true"
+            or _ctext(_child(e, "wptExtension", _is_gsak), "Child_ByGSAK").lower() == "true")
+
+
 def _emit_extras(rec: _Record, target: str, stats: Counter) -> List[ET.Element]:
     out = []
     if target == "cachly":
@@ -759,6 +946,7 @@ def _warnings(stats: Counter, target: str) -> List[Tuple[str, Dict[str, object]]
     add("orig_dropped", "Original coordinates of {n} caches cannot be stored in the {label} flavour and were dropped")
     add("note_dropped", "The note of {n} caches was dropped: the {label} flavour stores a note only together "
                         "with final coordinates")
+    add("finals_to_note", "{n} caches had further finals at other coordinates; they were written into the note")
     add("cachly_trim", "The Cachly flavour stores only the name, type, coordinates and the note: logs, attributes, "
                        "descriptions, owner, difficulty, terrain and the like of {n} caches were dropped")
     add("extras_dropped", "{n} additional waypoints (parking, stages ...) were dropped: the Cachly flavour has one "
@@ -812,6 +1000,8 @@ def _register_namespaces(scans: Sequence[_Scan]) -> None:
 
     reg("groundspeak", GROUNDSPEAK_NS)
     reg("gsak", GSAK_NS)
+    reg("cgeo", CGEO_NS)
+    reg("gca", "urn:gc-autologger")
     reg("xsi", _XSI_NS)
     for s in scans:
         for prefix, uri in s.decls:
@@ -834,12 +1024,122 @@ def _record_type_group(rec: "_Record") -> Optional[str]:
     return None
 
 
+_FAR = 20000            # metres; further away it is almost always a typo in the degrees
+
+
+def _metres(a: Point, b: Point) -> float:
+    return math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0]))) * 111320
+
+
+def _final_in_note(rec: _Record) -> Optional[NoteFinal]:
+    """The coordinates in the note that are probably the final: the only ones, else those introduced by "Final" / "FN",
+    else the last ones. Only a single pair of coordinates is trustworthy, the rest is marked as doubtful."""
+    if rec.plain is not None and _confirmed_by_note(rec.plain, rec.note):
+        return None                         # the cache is already there; the other coordinates are stations
+    found = [f for f in _note_points(rec.note) if not _close(f[0], rec.plain)]
+    if not found:
+        return None
+    named = [f for f in found if f[1]]
+    point, _, bad = named[0] if len(named) == 1 else found[-1]
+    distance = _metres(rec.plain, point) if rec.plain is not None else None
+    doubt = "bad" if bad else "far" if distance is not None and distance > _FAR else "several" if len(found) > 1 else ""
+    return NoteFinal(rec.code, _title(rec.best.base), point, distance, rec.note, doubt)
+
+
+_NEEDS_FINAL = {"multi", "mystery", "letterbox", "wherigo"}     # the box is somewhere else than the listing says
+
+
+_UNSURE = "It is not certain whether these {n} caches are at the final or at the default coordinates: {codes}. "
+_UNSURE_WHY = {
+    "login": _UNSURE + "Without a login the program cannot find out.",
+    "failed": _UNSURE + "Their listings could not be read.",
+}
+
+
+def listing_coordinates(client, codes: List[str], on_progress: Optional[Callable[[int, int], None]] = None,
+                        stopped: Callable[[], bool] = lambda: False) -> Dict[str, Optional[Point]]:
+    """Default coordinates of the caches, read with a logged in client. Gives up when three pages in a row fail or when
+    `stopped()` says so. There are short pauses between the pages, like in the other bulk operations."""
+    found: Dict[str, Optional[Point]] = dict.fromkeys(codes)
+    failed = 0
+    for i, code in enumerate(codes):
+        if failed == 3 or stopped():
+            break
+        if i:
+            time.sleep(0.4)
+        found[code] = client.get_cache_user_status(code).get("posted")
+        failed = 0 if found[code] else failed + 1
+        if on_progress:
+            on_progress(i + 1, len(codes))
+    return found
+
+
+class MergeCancelled(Exception):
+    """The user refused to look up the default coordinates; nothing was written."""
+
+
+def _compare_with_listings(records: Dict[str, _Record], listings: Optional[ListingFn], result: MergeResult,
+                           log: Optional[LogFn], confirm: Optional[Callable[[int], bool]]) -> List[Tuple[str, Dict[str, object]]]:
+    """The final as a waypoint needs the default coordinates too, for the cache itself. For caches whose files do not have
+    them they are looked up in the listing, when `confirm(count)` agrees (otherwise MergeCancelled). Single coordinates do without them.
+    These are all caches of files with a single position (Garmin and the like) and those of a c:geo file whose position the
+    note or a "Final" at the same place calls the final."""
+    unsure = [code for code, rec in records.items() if rec.final is not None and rec.orig is None and _from_single_position(rec)]
+    if result.fmt == "waypoint":
+        unsure += [code for code, rec in records.items() if _record_type_group(rec) in _NEEDS_FINAL | {None} and (
+            any(c.maybe_final and _close(c.plain, rec.plain) for c in rec.contribs) if rec.final is None
+            else rec.orig is None and not _from_single_position(rec))]
+    if not unsure:
+        return []
+    why, posted = "login", None
+    if result.fmt != "waypoint":
+        result.unsure = unsure
+        _log(log, f"The files have no default coordinates of {len(unsure)} cache(s), so c:geo will not show them as corrected: "
+                  f"{' '.join(unsure[:15])}{' ...' if len(unsure) > 15 else ''}")
+        return []
+    if listings and confirm and not confirm(len(unsure)):
+        raise MergeCancelled()
+    if listings:
+        _log(log, f"Looking up the default coordinates of {len(unsure)} cache(s)...")
+        posted = listings(unsure)
+    for code in unsure:
+        point, rec = (posted or {}).get(code), records[code]
+        if point is None:
+            result.unsure.append(code)
+            continue
+        at_listing = _close(point, rec.final or rec.plain)
+        (result.final_at_listing if at_listing else result.original_from_listing).append(code)
+        if at_listing and _from_single_position(rec):
+            rec.plain, rec.final, rec.final_src = point, None, None         # the file had just the default coordinates
+        else:
+            rec.final, rec.orig = rec.final or rec.plain, point
+    if result.original_from_listing:
+        _log(log, f"Original coordinates added from the listing ({len(result.original_from_listing)}): "
+                  f"{' '.join(result.original_from_listing)}")
+    if result.final_at_listing:
+        _log(log, f"The final is at the default coordinates ({len(result.final_at_listing)}): {' '.join(result.final_at_listing)}")
+    if not result.unsure:
+        return []
+    if posted is not None:
+        why = "failed"
+    _log(log, f"Final or default coordinates? ({len(result.unsure)}): {' '.join(result.unsure)}", "warning")
+    shown = " ".join(result.unsure[:15]) + (" ..." if len(result.unsure) > 15 else "")
+    return [(_UNSURE_WHY[why], {"n": len(result.unsure), "codes": shown})]
+
+
 def merge_gpx_files(paths: Sequence[str], output_path: str, fmt: str, log: Optional[LogFn] = None,
-                    excluded_types: Iterable[str] = ()) -> MergeResult:
-    """Merge the GPX files into one file in the flavour `fmt`. See the module docstring.
+                    excluded_types: Iterable[str] = (), skip_without_final: bool = False,
+                    pick_from_notes: Optional[PickFn] = None, note_mark: str = "",
+                    listings: Optional[ListingFn] = None, confirm_listings: Optional[Callable[[int], bool]] = None) -> MergeResult:
+    """Merge the GPX files into one file; `fmt` is one of MODES or FORMATS. See the module docstring.
+    `pick_from_notes` is asked (once, in this thread) which of the caches with coordinates only in the text of the note
+    get them as the final; `note_mark` is then added to their note. A final stated by a file is never replaced.
+    `listings` reads default coordinates from the web: only in the waypoint mode, for caches whose files do not have them,
+    and when `confirm_listings(count)` agrees (see _compare_with_listings).
+    `skip_without_final` leaves out multi, mystery, letterbox and Wherigo caches whose final no file knows.
     `excluded_types` = group keys of core.cache_types whose caches (with their additional waypoints) stay out of the
     result; a cache whose type the file does not state is always kept."""
-    if fmt not in FORMATS:
+    if fmt not in MODES + FORMATS:
         raise ValueError(f"Unknown output format: {fmt}")
     output_path = str(output_path)
     if not output_path.strip():
@@ -871,7 +1171,7 @@ def merge_gpx_files(paths: Sequence[str], output_path: str, fmt: str, log: Optio
     for i, s in enumerate(scans):
         name = os.path.basename(s.path)
         try:
-            contribs, loose = _read_file(s.path, s.fmt, i)
+            contribs, loose = _read_file(s.path, s.fmt, i, keep_logs=fmt not in MODES)
         except Exception as exc:
             result.skipped_files.append((s.path, f"Not a readable GPX file ({type(exc).__name__})"))
             _log(log, f"{name}: not a readable GPX file", "warning")
@@ -884,10 +1184,11 @@ def merge_gpx_files(paths: Sequence[str], output_path: str, fmt: str, log: Optio
             records.setdefault(code, _Record(code)).contribs.append(c)
         foreign.extend(loose)
         result.files += 1
-        if s.fmt != fmt:
+        converted = fmt in FORMATS and s.fmt != fmt and (s.fmt, fmt) != ("cgeo", "gsak")
+        if converted:
             result.converted_files += 1
         _log(log, f"{name}: {len(contribs)} caches, {len(loose) + sum(len(c.extras) for c in contribs.values())} "
-                  f"additional waypoints ({FORMAT_LABELS[s.fmt]}{', converted' if s.fmt != fmt else ''})")
+                  f"additional waypoints ({FORMAT_LABELS[s.fmt]}{', converted' if converted else ''})")
 
     if not records and not foreign:
         raise ValueError("No waypoints could be read from the selected files")
@@ -910,10 +1211,45 @@ def merge_gpx_files(paths: Sequence[str], output_path: str, fmt: str, log: Optio
             raise ValueError("No caches are left after the cache type filter")
 
     stats: Counter = Counter()
+    for rec in records.values():
+        _resolve(rec, stats)
+    in_note = {code: nf for code, nf in ((code, _final_in_note(rec)) for code, rec in records.items()
+                                         if rec.final is None and _record_type_group(rec) in _NEEDS_FINAL) if nf}
+    if in_note and pick_from_notes:
+        chosen = set(pick_from_notes(list(in_note.values())))
+        for code in [c for c in in_note if c in chosen]:
+            rec = records[code]
+            rec.final, rec.orig = in_note[code].point, rec.plain
+            if note_mark and note_mark not in rec.note:
+                rec.note += "\n" + note_mark
+            result.from_note.append(code)
+        if result.from_note:
+            _log(log, f"Final taken from the text of the note ({len(result.from_note)}): {' '.join(result.from_note)}")
+    unsure = _compare_with_listings(records, listings, result, log, confirm_listings) if fmt in MODES else []
+    if skip_without_final:
+        for code, rec in list(records.items()):
+            if rec.final is None and _record_type_group(rec) in _NEEDS_FINAL:
+                result.no_final.append(code)
+                if code in in_note or _confirmed_by_note(rec.plain, rec.note):
+                    result.no_final_in_note.append(code)
+                del records[code]
+        if result.no_final:
+            silent = [c for c in result.no_final if c not in set(result.no_final_in_note)]
+            _log(log, f"{len(result.no_final)} cache(s) without final coordinates left out", "warning")
+            if silent:
+                _log(log, f"No final anywhere ({len(silent)}): {' '.join(silent)}")
+            if result.no_final_in_note:
+                _log(log, f"Coordinates only in the text of the note ({len(result.no_final_in_note)}), please check them: "
+                          f"{' '.join(result.no_final_in_note)}", "warning")
+        if not records:
+            raise ValueError("None of the caches has final coordinates")
+
     result.duplicates = sum(1 for r in records.values() if len(r.contribs) > 1)
     wpts: List[ET.Element] = []
     for rec in records.values():
-        _resolve(rec, stats)
+        if fmt in MODES:
+            wpts.extend(_emit_mode(rec, fmt, stats))
+            continue
         wpts.extend(_emit_cache(rec, fmt, stats))
         wpts.extend(_emit_extras(rec, fmt, stats))
     for e in _merge_extras(orphan_items):
@@ -921,13 +1257,13 @@ def merge_gpx_files(paths: Sequence[str], output_path: str, fmt: str, log: Optio
             stats["extras_dropped"] += 1
             continue
         e = copy.deepcopy(e)
-        if fmt != "gsak" and _strip_ext(e):
+        if fmt not in MODES + ("gsak",) and _strip_ext(e):
             stats["ext_extra"] += 1
         wpts.append(e)
 
     result.waypoints_written = len(records)
     result.extra_waypoints = len(wpts) - len(records)
-    result.warning_data = _warnings(stats, fmt)
+    result.warning_data = unsure + _warnings(stats, fmt)
     result.warnings = [text.format(**values) for text, values in result.warning_data]
 
     # the output tree (GPX 1.0 header without anything personal from the inputs)
@@ -939,7 +1275,7 @@ def merge_gpx_files(paths: Sequence[str], output_path: str, fmt: str, log: Optio
     if fmt != "cachly":                  # the Cachly export has no header elements at all
         ET.SubElement(root, q("name")).text = os.path.splitext(os.path.basename(output_path))[0] or "Merged GPX"
         ET.SubElement(root, q("desc")).text = "Geocache file (HasChildren)"
-        ET.SubElement(root, q("author")).text = f"GC Autologger merge ({FORMAT_LABELS[fmt].upper()})"
+        ET.SubElement(root, q("author")).text = "GC Autologger merge" + (f" ({FORMAT_LABELS[fmt].upper()})" if fmt in FORMATS else "")
         ET.SubElement(root, q("time")).text = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     points = [p for p in (_wpt_point(e) for e in wpts) if p] if fmt != "cachly" else []
     if points:

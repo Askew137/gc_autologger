@@ -7,17 +7,17 @@ from core.gpx_parser import parse_file, parse_gpx_file, omit_archived, _parse_gp
 from operations.coordinate_uploader import CoordinateUploader
 
 GPX = """<?xml version="1.0" encoding="UTF-8"?>
-<gpx xmlns="http://www.topografix.com/GPX/1/0" version="1.0" creator="GSAK">
-<wpt lat="50.0" lon="14.0"><name>GC1AAAA</name><type>Geocache|Traditional Cache</type>
+<gpx xmlns="http://www.topografix.com/GPX/1/0" version="1.0" creator="test">
+<wpt lat="50.0" lon="14.0"><name>GC1AAAA</name><type>Geocache|Unknown Cache</type>
 <groundspeak:cache id="1" available="True" archived="False" xmlns:groundspeak="http://www.groundspeak.com/cache/1/0/1">
 <groundspeak:name>Active one</groundspeak:name></groundspeak:cache></wpt>
-<wpt lat="50.1" lon="14.1"><name>GC2BBBB</name><type>Geocache|Traditional Cache</type>
+<wpt lat="50.1" lon="14.1"><name>GC2BBBB</name><type>Geocache|Unknown Cache</type>
 <groundspeak:cache id="2" available="False" archived="True" xmlns:groundspeak="http://www.groundspeak.com/cache/1/0/1">
 <groundspeak:name>Archived one</groundspeak:name></groundspeak:cache></wpt>
-<wpt lat="50.2" lon="14.2"><name>GC3CCCC</name><type>Geocache|Traditional Cache</type>
+<wpt lat="50.2" lon="14.2"><name>GC3CCCC</name><type>Geocache|Unknown Cache</type>
 <groundspeak:cache id="3" available="False" archived="False" xmlns:groundspeak="http://www.groundspeak.com/cache/1/0/1">
 <groundspeak:name>Disabled, not archived</groundspeak:name></groundspeak:cache></wpt>
-<wpt lat="50.3" lon="14.3"><name>GC4DDDD</name><type>Geocache|Traditional Cache</type></wpt>
+<wpt lat="50.3" lon="14.3"><name>GC4DDDD</name><type>Geocache|Unknown Cache</type></wpt>
 </gpx>
 """
 
@@ -50,6 +50,7 @@ class Client:
     def __init__(self): self.uploaded = []
     def ensure_valid_session(self, force=False): return True
     def get_verification_token(self, *a, **k): return "t"
+    def get_cache_user_status(self, code): return {"posted": (0.0, 0.0)}
     def upload_coordinates(self, code, lat, lon): self.uploaded.append(code); return True, "ok"
     def upload_personal_note(self, code, note): return True, "ok"
 
@@ -58,6 +59,8 @@ def test_uploader_leaves_archived_out_before_counting(tmp_path):
     f = tmp_path / "a.gpx"
     f.write_text(GPX, encoding="utf-8")
     items = parse_file(str(f))
+    for i in items:
+        i.no_final = False
     lines = []
     for skip, expected in ((True, ["GC1AAAA", "GC3CCCC", "GC4DDDD"]), (False, ["GC1AAAA", "GC2BBBB", "GC3CCCC", "GC4DDDD"])):
         c = Client()

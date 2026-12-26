@@ -52,6 +52,7 @@ def test_uploader_puts_the_other_finals_into_the_note():
         def __init__(self): self.notes = []
         def ensure_valid_session(self, force=False): return True
         def get_verification_token(self, *a, **k): return "t"
+        def get_cache_user_status(self, code): return {"posted": (0.0, 0.0)}
         def upload_coordinates(self, code, lat, lon): return True, "ok"
         def upload_personal_note(self, code, note): self.notes.append((code, note)); return True, "ok"
 
@@ -121,3 +122,74 @@ def test_every_gpx_merge_warning_is_translated():
     assert len(templates) >= 10
     for t in templates:
         assert t in cs.CATALOG and t in de.CATALOG, t
+
+
+def test_corrected_position_beats_other_final_waypoints(tmp_path):
+    """c:geo: the cache was moved to the final by hand; a "Final" waypoint elsewhere is an older try, not what to upload."""
+    from core.gpx_parser import parse_gpx_file
+    f = tmp_path / "cgeo.gpx"
+    f.write_text("""<gpx xmlns="http://www.topografix.com/GPX/1/0" xmlns:gsak="http://www.gsak.net/xmlv1/6">
+<wpt lat="51.1" lon="13.1"><name>GC1AAAA</name><type>Geocache|Unknown Cache</type>
+<gsak:wptExtension><gsak:GcNote>N 51° 18.000 E 013° 18.000</gsak:GcNote></gsak:wptExtension></wpt>
+<wpt lat="51.0" lon="13.0"><name>001AAAA</name><type>Waypoint|Original Coordinates</type><gsak:wptExtension><gsak:Parent>GC1AAAA</gsak:Parent></gsak:wptExtension></wpt>
+<wpt lat="51.2" lon="13.2"><name>011AAAA</name><cmt>try</cmt><type>Waypoint|Final Location</type></wpt>
+<wpt lat="51.3" lon="13.3"><name>021AAAA</name><type>Waypoint|Final Location</type></wpt>
+<wpt lat="51.0" lon="13.0"><name>031AAAA</name><type>Waypoint|Final Location</type></wpt></gpx>""", encoding="utf-8")
+    item, = parse_gpx_file(str(f))
+    assert (item.lat, item.lon) == (51.1, 13.1) and item.is_modified_hint
+    assert item.extra_finals == [(51.2, 13.2, "try")]          # not the one the note has, not the original
+
+
+def test_coordinates_are_found_in_notes():
+    from core.gpx_parser import coords_in_text
+    for text in ("N 50° 58.157 E 013° 34.696", "N50° 58,157 und E013° 34,696", "Finale: N50 58.157\xa0 E013 34.696!",
+                 "50° 58,157 013° 34,696", "N 50° 58.157' E 013° 34.696'"):
+        (lat, lon), = coords_in_text(text)
+        assert abs(lat - 50.969283) < 1e-5 and abs(lon - 13.578267) < 1e-5, text
+    assert coords_in_text("S 33° 51.000 W 151° 12.500")[0] == (-33.85, -(151 + 12.5 / 60))
+    assert coords_in_text("A=1 B=2, 325 m in 12,5°") == [] and coords_in_text(None) == []
+
+
+def test_only_caches_with_a_final_get_coordinates():
+    from core.gpx_parser import WaypointItem
+    from operations.coordinate_uploader import CoordinateUploader
+
+    class Safety:
+        min_delay = max_delay = 0.0
+        is_paused = is_cancelled = False
+        def reset(self): pass
+        def wait_before_next(self, *a, **k): return True
+
+    class Client:
+        def __init__(self): self.coords, self.notes, self.asked = [], [], []
+        def ensure_valid_session(self, force=False): return True
+        def get_verification_token(self, *a, **k): return "t"
+        def get_cache_user_status(self, code): self.asked.append(code); return {"is_coords_modified": code == "GC4"}
+        def upload_coordinates(self, code, lat, lon): self.coords.append(code); return True, "ok"
+        def upload_personal_note(self, code, note): self.notes.append(code); return True, "ok"
+
+    items = [WaypointItem("GC1", 50.1, 14.1, original=(50.0, 14.0)), WaypointItem("GC2", 50.0, 14.0, no_final=True, note="A=1"),
+             WaypointItem("GC3", 50.0, 14.0), WaypointItem("GC4", 50.1, 14.1, original=(50.0, 14.0)),
+             WaypointItem("GC5", 50.0, 14.0, no_final=True)]
+    for mode, coords, asked in ((CoordinateUploader.MODE_OVERWRITE_ALL, ["GC1", "GC3", "GC4"], []),
+                                (CoordinateUploader.MODE_UNMODIFIED_ONLY, ["GC1", "GC3"], ["GC1", "GC2", "GC3", "GC4"])):
+        c = Client()
+        CoordinateUploader(c, Safety()).run(items, mode=mode, on_log=lambda m, l: None)
+        assert (c.coords, c.notes, c.asked) == (coords, ["GC2"], asked)
+
+
+def test_listing_page_gives_the_posted_and_the_corrected_coordinates():
+    from core.client import GeocachingClient
+
+    class Page:
+        status_code = 200
+        text = ('<span id="uxLatLon" class="x">N 50° 58.945 E 013° 32.335</span> {"isUserDefined":true,"newLatLng":[1,2],'
+                '"oldLatLng":[3,4],"oldLatLngDisplay":"N 50° 59.000\' E 013° 33.000\'"}')
+
+    c = GeocachingClient.__new__(GeocachingClient)
+    c.session = type("S", (), {"get": lambda self, *a, **k: Page()})()
+    st = c.get_cache_user_status("GC1AAAA")
+    assert st["is_coords_modified"] and abs(st["current"][0] - (50 + 58.945 / 60)) < 1e-9 and abs(st["posted"][1] - 13.55) < 1e-9
+    Page.text = Page.text.replace("true", "false")
+    st = c.get_cache_user_status("GC1AAAA")
+    assert st["is_coords_modified"] is False and st["posted"] == st["current"]

@@ -25,6 +25,8 @@ class WaypointItem:
     note: str = ""
     archived: bool = False        # the file says the cache is archived (GSAK / Groundspeak: archived="True")
     extra_finals: List[Tuple[float, float, str]] = field(default_factory=list)   # further finals: (lat, lon, comment)
+    original: Optional[Tuple[float, float]] = None   # default coordinates, when the file knows them and they are not lat/lon
+    no_final: bool = False        # lat/lon are just the default coordinates, not worth uploading (see _mark_without_final)
 
     def __repr__(self) -> str:
         note_info = f", note='{self.note[:20]}...'" if self.note else ""
@@ -46,6 +48,27 @@ def clean_note_text(text: Optional[str]) -> str:
     if re.search(r"&(?:gt|lt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);", cleaned):
         cleaned = html.unescape(cleaned)
     return cleaned.strip()
+
+
+# "N 50° 58.157 E 013° 34.696", "N50° 58,242 und E014° 04,757", "N50 51.848  E014 09.988", "50° 41,818 013° 43,994"
+_COORDS_IN_TEXT = re.compile(r"(?<![\d.,])([NS]?)\s*(\d{1,2})\s*[°\s]\s*(\d{1,2})[.,](\d{2,3})(?!\d)[^\dEWO]{0,8}(?:und\s*)?([EWO]?)\s*"
+                             r"(\d{1,3})\s*[°\s]\s*(\d{1,2})[.,](\d{2,3})(?!\d)", re.IGNORECASE)
+SAME_PLACE = 1.2e-5     # degrees (about 1 m): below the last digit of "50° 58.157", above the rounding of the exports
+
+
+def coords_in_text(text: Optional[str]) -> List[Tuple[float, float]]:
+    """Coordinates written in a note as degrees and decimal minutes."""
+    found = []
+    for m in _COORDS_IN_TEXT.finditer(text or ""):
+        ns, lat_d, lat_m, lat_f, ew, lon_d, lon_m, lon_f = m.groups()
+        lat, lon = int(lat_d) + float(f"{lat_m}.{lat_f}") / 60, int(lon_d) + float(f"{lon_m}.{lon_f}") / 60
+        if int(lat_m) < 60 and int(lon_m) < 60 and lat <= 90 and lon <= 180:
+            found.append((-lat if ns.upper() == "S" else lat, -lon if ew.upper() == "W" else lon))
+    return found
+
+
+def same_place(a: Optional[Tuple[float, float]], b: Optional[Tuple[float, float]]) -> bool:
+    return a is not None and b is not None and abs(a[0] - b[0]) < SAME_PLACE and abs(a[1] - b[1]) < SAME_PLACE
 
 
 def filter_geodeep_note(note: str, config: Any = None) -> str:
@@ -144,6 +167,7 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
     waypoints_map: Dict[str, WaypointItem] = {}
     child_finals: Dict[str, List[WaypointItem]] = {}
     gc_metadata: Dict[str, Dict[str, str]] = {}
+    originals: Dict[str, Tuple[float, float]] = {}      # original coordinates stated by the file (GSAK field / c:geo waypoint)
 
     try:
         tree = ET.parse(file_path)
@@ -154,6 +178,8 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
         return _parse_gpx_fallback_regex(file_path)
 
     base_filename = os.path.basename(file_path)
+    # c:geo, GSAK and our own files have a field for the note; their short description is the one of the cache owner
+    has_note_field = root.find(".//GcNote") is not None
 
     for wpt in root.findall("wpt"):
         lat_str = wpt.attrib.get("lat", "").strip()
@@ -226,12 +252,16 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                             if gsak_log_note:
                                 pri_note = gsak_log_note
                                 break
-                if not pri_note:
+                if not pri_note and not has_note_field:
                     short_desc = clean_note_text(wpt.findtext(".//short_description", ""))
-                    long_desc = clean_note_text(wpt.findtext(".//long_description", ""))
+                    long_desc = (wpt.findtext(".//long_description", "") or "").strip()      # may be just a picture
                     if short_desc and not long_desc:
                         pri_note = short_desc
 
+                try:
+                    originals[code] = (float(wpt.findtext(".//LatBeforeCorrect", "")), float(wpt.findtext(".//LonBeforeCorrect", "")))
+                except ValueError:
+                    pass
                 gc_metadata[code] = {"name": cache_name, "cache_type": wpt_type, "note": pri_note, "archived": is_archived}
                 if lat is not None and lon is not None:
                     waypoints_map[code] = WaypointItem(
@@ -248,6 +278,12 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
 
         # 2. Child waypoint of type Final (FN..., FZ..., FH..., FJ..., or Final Location)
         else:
+            parent = wpt.findtext(".//Parent", "").strip().upper()       # GSAK and c:geo name the cache here
+            if "ORIGINAL COORDINATES" in f"{wpt_type} {sym}".upper():
+                # c:geo: the cache itself is at the corrected coordinates, this waypoint keeps the original ones
+                if lat is not None and lon is not None:
+                    originals.setdefault(parent or "GC" + upper_name[2:], (lat, lon))
+                continue
             is_final_child = (
                 upper_name.startswith("FN")
                 or upper_name.startswith("FZ")
@@ -257,11 +293,11 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
             )
             # Ignore dummy 0.0, 0.0 coordinates that Groundspeak includes for hidden finals
             if is_final_child and lat is not None and lon is not None and (abs(lat) > 1e-6 or abs(lon) > 1e-6):
-                derived_gc = None
+                derived_gc = parent if re.match(r"^GC[A-Z0-9]+$", parent) else None
 
                 # Method A: Check URL for GC code
                 url_elem = wpt.find("url")
-                if url_elem is not None and url_elem.text:
+                if not derived_gc and url_elem is not None and url_elem.text:
                     m_url = re.search(r"(GC[A-Z0-9]+)", url_elem.text.upper())
                     if m_url:
                         derived_gc = m_url.group(1)
@@ -306,6 +342,20 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
                         archived=bool(meta.get("archived"))
                     ))
 
+    # The cache itself was moved to its corrected coordinates: they are the final, whatever other "Final" waypoints it has
+    # (c:geo makes such waypoints out of every coordinate in the personal note, so they are often earlier tries).
+    for gc_code, orig in originals.items():
+        item = waypoints_map.get(gc_code)
+        if item is None or same_place((item.lat, item.lon), orig):
+            continue
+        item.is_modified_hint = True
+        item.original = orig
+        known = [(item.lat, item.lon), orig] + coords_in_text(item.note)
+        for f in child_finals.pop(gc_code, []):
+            if not any(same_place((f.lat, f.lon), k) for k in known):
+                item.extra_finals.append((f.lat, f.lon, f.note))
+                known.append((f.lat, f.lon))
+
     # If a final child waypoint exists, prefer its coordinates and flag as modified
     for gc_code, finals in child_finals.items():
         # several finals: the one with a comment is the main one (else the last in the file); the others are kept
@@ -315,6 +365,9 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
         final_item.extra_finals = [(f.lat, f.lon, f.note) for f in finals if f is not final_item
                                    and (abs(f.lat - final_item.lat) > 1e-5 or abs(f.lon - final_item.lon) > 1e-5)]
         if gc_code in waypoints_map:
+            here = (waypoints_map[gc_code].lat, waypoints_map[gc_code].lon)
+            if not same_place(here, (final_item.lat, final_item.lon)):
+                waypoints_map[gc_code].original = here
             waypoints_map[gc_code].lat = final_item.lat
             waypoints_map[gc_code].lon = final_item.lon
             waypoints_map[gc_code].is_modified_hint = True
@@ -327,11 +380,25 @@ def parse_gpx_file(file_path: str) -> List[WaypointItem]:
         else:
             waypoints_map[gc_code] = final_item
 
+    _mark_without_final(file_path, root, waypoints_map)
+
     # Filter out items that have no valid coordinates
     return [
         item for item in waypoints_map.values()
         if item.lat is not None and item.lon is not None and not (item.lat == 0.0 and item.lon == 0.0)
     ]
+
+
+def _mark_without_final(file_path: str, root: ET.Element, items: Dict[str, WaypointItem]) -> None:
+    """Which caches have no final in the file. Formats that store the default coordinates (c:geo, GSAK, Full, Pocket Query)
+    have one only when it differs from them. A file with a single position per cache (Garmin, GeoGet, UNI, Cachly, plain
+    waypoints) does not tell, so there everything counts as a final. The merge marks the caches it took from such a file."""
+    from core.gpx_merge import FINAL_MARK, detect_format
+    if detect_format(file_path) not in ("cgeo", "gsak", "full") or root.find("wpt/cache") is None:
+        return
+    marked = {(w.findtext("name") or "").strip().upper() for w in root.findall("wpt") if w.find(FINAL_MARK) is not None}
+    for code, item in items.items():
+        item.no_final = item.original is None and code not in marked
 
 
 _FINAL_BAD = re.compile(r"(final\s*(old|bad)|\b(old|bad|wrong|fake|failed|neproš\w*|špatn\w*|nefunguj\w*|nesedí|falsch)\b)", re.IGNORECASE)

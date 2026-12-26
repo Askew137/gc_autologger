@@ -4,7 +4,6 @@ import os
 from _harness import check, make_app, pump, run, wait_for
 
 import gui.app as ga
-from core import gpx_merge
 
 
 def main(app):
@@ -143,18 +142,21 @@ def main(app):
     check(C.gpx_merge.filters.excludes_group("events"), "a switched-off type is remembered for the merge")
     app.filter_bar_gpx._toggle("events")
     check(len(app.gpx_merge_files) == 2 and "2" in app.lbl_gpx_files.cget("text"), "files are listed once")
-    auto = app.combo_gpx_format.get()
-    check(auto == gpx_merge.FORMAT_LABELS[gpx_merge.most_common_format([a, b])], "format defaults to the most common one")
-    app._on_gpx_format_picked(gpx_merge.FORMAT_LABELS["garmin"]); pump(app, 0.1)
-    check(app.combo_gpx_format.get() == gpx_merge.FORMAT_LABELS["garmin"] and not C.gpx_merge.default_format, "picking a format applies once")
-    app.var_gpx_default.set(True); app._on_gpx_default_toggled()
-    check(C.gpx_merge.default_format == "garmin", "'set as default' remembers the format")
-    app._gpx_clear(); app._gpx_add_paths([a]); pump(app, 0.1)
-    check(app.combo_gpx_format.get() == gpx_merge.FORMAT_LABELS["garmin"], "the saved default beats the majority")
+    check(app.gpx_mode_var.get() == "corrected" and app.var_gpx_skip_no_final.get(), "corrected coordinates and no caches without a final by default")
     app.entry_gpx_output.delete(0, "end")
-    check(app._gpx_suggested_name() == "merged_Garmin".replace("Garmin", "GARMIN"), f"suggested name: {app._gpx_suggested_name()}")
+    check(app._gpx_suggested_name() == "merged_FINAL", f"suggested name: {app._gpx_suggested_name()}")
+    check(app.chk_gpx_skip_no_final.cget("state") == "disabled", "single coordinates: leaving out the unsolved ones is not optional")
+    app.gpx_mode_var.set("waypoint"); app._on_gpx_options_changed()
+    check(app.chk_gpx_skip_no_final.cget("state") == "normal", "as a waypoint: it is")
+    app.var_gpx_skip_no_final.set(False); app._on_gpx_options_changed()
+    app.gpx_mode_var.set("corrected"); app._on_gpx_options_changed()
+    check(app.var_gpx_skip_no_final.get() and C.gpx_merge.skip_without_final is False, "ticked for single coordinates, the own choice is kept")
+    app.gpx_mode_var.set("waypoint"); app._on_gpx_options_changed()
+    check(app.var_gpx_skip_no_final.get() is False, "and comes back")
+    check(C.gpx_merge.mode == "waypoint" and C.gpx_merge.skip_without_final is False, "the choices are remembered")
     app.entry_gpx_output.insert(0, "/x/trip_FULL.gpx")
-    check(app._gpx_suggested_name() == "trip_GARMIN", f"a format suffix is replaced, not stacked: {app._gpx_suggested_name()}")
+    check(app._gpx_suggested_name() == "trip_WAYPOINT", f"a suffix is replaced, not stacked: {app._gpx_suggested_name()}")
+    app._gpx_clear(); app._gpx_add_paths([a]); pump(app, 0.1)
     app.entry_gpx_output.delete(0, "end")
     out = os.path.join(d, "out", "merged.gpx")
     app.entry_gpx_output.delete(0, "end"); app.entry_gpx_output.insert(0, out); app._save_gpx_output_path()
@@ -164,6 +166,71 @@ def main(app):
     wait_for(app, lambda: not app._gpx_merging, what="the merge")
     check(os.path.isfile(out) and "GC2BBB" in open(out, encoding="utf-8").read(), "merged file written")
     check("2" in app.lbl_gpx_result.cget("text"), "result summary shown")
+    # a final that is only in the text of the note: the merge waits for the dialog
+    from gui.note_finals import NoteFinalsDialog
+    row = ('<wpt lat="51.0" lon="13.0"><name>%s</name><type>Geocache|Multi-cache</type><cmt>%s</cmt></wpt>')
+    noted = gpx("noted.gpx", '<?xml version="1.0"?><gpx version="1.0" creator="x" xmlns="http://www.topografix.com/GPX/1/0">'
+                + row % ("GC3CCC", "A=1 N51° 00.600 E013° 00.600") + row % ("GC4DDD", "N51° 00.600 E013° 00.600 falsch") + "</gpx>")
+    app.gpx_mode_var.set("corrected"); app.var_gpx_skip_no_final.set(True); app._on_gpx_options_changed()
+    seen, wait = [], NoteFinalsDialog.ask
+    def ask(self):
+        seen.append(({c: v.get() for c, v in self.vars.items()}, self.btn_ok.cget("text")))
+        self._ok()
+        return wait(self) if self.win.winfo_exists() else self.result
+    NoteFinalsDialog.ask = ask
+    app._gpx_clear(); app._gpx_add_paths([noted]); app._gpx_run_merge()
+    wait_for(app, lambda: not app._gpx_merging, what="the merge with the dialog")
+    check(bool(seen) and seen[0][0] == {"GC4DDD": False, "GC3CCC": True} and "1" in seen[0][1], f"the dialog ticks only the certain ones: {seen}")
+    written = open(out, encoding="utf-8").read()
+    check("GC3CCC" in written and "GC4DDD" not in written and "taken from the text" in written, "the chosen final is used, the other cache is left out")
+    # files without default coordinates: only the final as a waypoint needs them from the web
+    class Web:
+        calls, can_login, logged_in_username = [], False, ""
+        def is_logged_in(self): return False
+        def switch_account(self, user, password=None): self.calls.append(("login", user)); return self.can_login, "no"
+        def get_cache_user_status(self, code): self.calls.append(("page", code)); return {"posted": (51.5, 13.5)}
+    from core.config import AccountConfig
+    real_client, real_accounts, real_info = app.client, app.config.accounts, ga.messagebox.showinfo
+    infos = []
+    ga.messagebox.showinfo = lambda title, text="", **k: infos.append(text)
+    app.client, app.config.accounts = Web(), [AccountConfig(id="1", username="tester", password="x", is_default=True)]
+    unsure = gpx("unsure.gpx", '<?xml version="1.0"?><gpx version="1.0" creator="x" xmlns="http://www.topografix.com/GPX/1/0">'
+                 '<wpt lat="51.01" lon="13.01"><name>GC5EEE</name><type>Geocache|Multi-cache</type><cmt>N51° 00.600 E013° 00.600</cmt><PositionIsFinal xmlns="urn:gc-autologger"/></wpt></gpx>')
+    app._gpx_clear(); app._gpx_add_paths([unsure]); app._gpx_run_merge()
+    wait_for(app, lambda: not app._gpx_merging, what="the merge into single coordinates"); pump(app, 0.2)
+    check(not Web.calls and "GC5EEE" in open(out, encoding="utf-8").read(), f"single coordinates need no login: {Web.calls}")
+    # the same into the waypoint option: a question first
+    questions, real_yesno = [], ga.messagebox.askyesno
+    app.gpx_mode_var.set("waypoint"); app._on_gpx_options_changed()
+    for answer in (False, True):
+        Web.calls.clear(); questions.clear(); Web.can_login = True
+        ga.messagebox.askyesno = lambda title, text="", **k: ("Geocaching.com" not in text) or bool(questions.append(text)) or answer
+        app._gpx_run_merge()
+        wait_for(app, lambda: not app._gpx_merging, what="the merge into waypoints"); pump(app, 0.2)
+        written = open(out, encoding="utf-8").read()
+        check(len(questions) == 1 and bool(Web.calls) == answer and ('lat="51.5"' in written) == answer,
+              f"look up {answer}: asked once, the cache is {'back at its default coordinates' if answer else 'not written, the merge is cancelled'}")
+        check(app.btn_gpx_merge.cget("text") == ga.tr("Merge") and app.btn_gpx_merge.cget("state") == "normal", "the merge button is back")
+    ga.messagebox.askyesno = real_yesno
+    # upload of a file with a single position per cache: a warning first
+    from core.gpx_parser import WaypointItem
+    from operations.coordinate_uploader import CoordinateUploader as Up
+    single = [WaypointItem(f"GC{i}AAA", 50.0, 14.0) for i in range(3)]
+    known = [WaypointItem("GC1BBB", 50.1, 14.1, original=(50.0, 14.0)), WaypointItem("GC2BBB", 50.0, 14.0, no_final=True)]
+    asked, runs, real_run, real_ask = [], [], Up.run, ga.messagebox.askokcancel
+    Up.run = lambda self, items, **k: runs.append(len(items)) or {"total": len(items), "success": len(items), "skipped": 0, "failed": 0, "failed_items": []}
+    Web.can_login = True
+    for items, answer, expected, questions in ((single, True, [3], 1), (single, False, [], 1), (known, False, [2], 0)):
+        asked.clear(); runs.clear()
+        ga.messagebox.askokcancel = lambda title, text="", **k: asked.append(text) or answer
+        app.loaded_waypoints = list(items)
+        app._start_coords_upload()
+        if expected:
+            wait_for(app, lambda: runs and not app.is_running, what="the upload")
+        pump(app, 0.3)
+        check(runs == expected and len(asked) == questions, f"warning about single positions: answer {answer} -> {runs}, {len(asked)} question(s)")
+    Up.run, ga.messagebox.askokcancel, app.loaded_waypoints = real_run, real_ask, []
+    app.client, app.config.accounts, ga.messagebox.showinfo = real_client, real_accounts, real_info
 
     # --- news window
     app.config.last_seen_version = "0.0.1"

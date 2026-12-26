@@ -187,6 +187,7 @@ class UploadClient:
         return True, "ok"
 
     def upload_personal_note(self, code, note): return True, "ok"
+    def get_cache_user_status(self, code): return {"posted": (0.0, 0.0)}
     def __getattr__(self, name): return lambda *a, **k: (True, "ok")
 
 

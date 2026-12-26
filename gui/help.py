@@ -105,7 +105,9 @@ HELP_TEXTS = {
         "Complete overwrite – always uploads and replaces whatever is currently set on the web.\n\n"
         "Only unmodified – first checks each cache on Geocaching.com and skips those that already "
         "have corrected coordinates, so your existing solutions are never overwritten. Slower "
-        "(one extra request per cache).",
+        "(one extra request per cache).\n\n"
+        "Coordinates are uploaded only for caches that have a final in the file. A format with a single position per cache "
+        "(e.g. Garmin) does not tell the difference, so everything in it is uploaded.",
     ),
     "my_finds": (
         "My finds",
@@ -153,24 +155,25 @@ HELP_TEXTS = {
     ),
     "gpx_merge": (
         "Merge GPX files",
-        "Load any number of GPX files (Browse file(s), or paste the paths separated by \";\") and save them as ONE new file.\n\n"
-        "The formats are the flavours of geodeep.club exports (the same caches written differently):\n"
-        "FULL - everything the database has: original coordinates on the cache, the final (with the note) as an additional waypoint.\n"
-        "UNI - cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.\n"
-        "Garmin - for loading straight into a GPS: one waypoint per cache at the final coordinates, the note in the short description.\n"
-        "GeoGet - for further work in GeoGet: the cache itself without coordinates, the final as an additional waypoint (prefix FZ).\n"
-        "GSAK - for further work in GSAK: final coordinates on the cache, the original ones and the note in GSAK fields.\n"
-        "Cachly - for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).\n"
-        "A genuine Pocket Query or a c:geo export is read as well (it counts as FULL / GSAK).\n\n"
+        "Load any number of GPX files (Browse file(s), or paste the paths separated by \";\") and save them as ONE new file. "
+        "Exports of c:geo, GSAK, GeoGet, geodeep.club, Cachly, Garmin and Pocket Queries can be mixed.\n\n"
+        "Single coordinates - every cache has one position, the final, just like in the Garmin format. A device then cannot "
+        "tell a solved cache from one at its default coordinates, so mystery, multi, letterbox and Wherigo caches without a "
+        "final are always left out. Unlike the Garmin format, the note stays a personal note (not the short description) and "
+        "the original coordinates, when known, are stored too: by them c:geo and GSAK see the cache as corrected.\n\n"
+        "As a waypoint - the cache stays at its default coordinates and the final is an additional waypoint. Here caches "
+        "without a final may stay in the file, for example because of their notes.\n\n"
+        "Both can be read by c:geo and GSAK and uploaded by this app, including the notes. When a cache has corrected coordinates "
+        "and a different final waypoint, the corrected coordinates win and the other place is written into the note.\n\n"
+        "Leave out caches without a final - mystery, multi, letterbox and Wherigo caches whose final is in none of the files "
+        "stay out of the new file; their codes are listed in the console. A cache without a final but with coordinates in the "
+        "text of its note is offered in a window first: tick those whose coordinates are the final. That is then written into "
+        "the note as well. A final stated by a file is never replaced.\n\n"
+        "For the final as a waypoint, the default coordinates are needed as well. When the files do not have them (the Garmin "
+        "format, sometimes single caches of c:geo), the app offers to look them up on Geocaching.com.\n\n"
+        "Logs of other people are not copied: they make up most of the size and c:geo downloads them again.\n\n"
         "Cache types: switched-off types stay out of the new file (together with their additional waypoints). A cache whose "
         "type the file does not state is always kept. The choice is remembered.\n\n"
-        "Unless you pick one, the format most of the loaded files are in is used. Tick \"Set as default\" to always use "
-        "the chosen format.\n\n"
-        "Nothing is dropped silently: logs, attributes, descriptions and additional waypoints (parking, stages ...) are "
-        "kept in every format. What a format cannot hold is listed in a window after the merge: original coordinates "
-        "(UNI, Garmin, GeoGet), the note of a cache without a final (FULL, UNI, GeoGet), a real short description that "
-        "Garmin replaces with the note, GSAK / c:geo extension data (everything except GSAK), the own name and date of a "
-        "final waypoint (Garmin, GSAK). For the most complete result choose FULL (or GSAK).\n\n"
         "A cache found in several files is written once: the data of all files are combined, the longer note and the "
         "fuller record win. The \"Save as\" path is remembered until you change it. An existing file is overwritten only "
         "after you confirm.",

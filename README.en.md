@@ -44,7 +44,9 @@ Finally, the app can merge several GPX files into one. Many commonly used struct
 * Optionally an ignored cache is first copied to a chosen list and only then removed from the source list (needs Premium).
 
 **GPX merge**
-* Any number of files into one: FULL, UNI, Garmin, GeoGet, GSAK, Cachly, Pocket Query, c:geo. Cache type filter, nothing is dropped silently (what a format cannot hold is listed in a window after the merge).
+* Any number of files into one, mixed as you like: c:geo, GSAK, GeoGet, Geodeep, Garmin, Cachly, Pocket Query.
+* The final as corrected coordinates or as a waypoint; c:geo and GSAK read both, including the note. Logs of other people are not copied, which keeps the file small.
+* Cache type filter and an option to leave out caches that have no final. Caches with coordinates only in the text of the note are offered for selection first.
 
 **General**
 * Several accounts with separate cookies; coordinate upload and ignoring can run for several accounts one after another.
@@ -93,7 +95,7 @@ Everything in the window can also run without it: `python3 main.py COMMAND ...` 
 | `coords` | upload coordinates and notes from GPX / LOC |
 | `ignore`, `unignore` | add to the ignore list or remove from it |
 | `lists` | bookmark lists of the account |
-| `gpx-merge` | merge GPX files (`--to merged.gpx --format garmin`) |
+| `gpx-merge` | merge GPX files (`--to merged.gpx --format corrected`) |
 | `diagnose` | support report |
 
 Caches are given with `--codes "GC1ABC GC2DEF"`, `--file` (GPX / LOC / text file / folder) or `--list` (a bookmark list). Useful switches:

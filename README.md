@@ -44,7 +44,9 @@ Nakonec aplikace obsahuje i funkci slučování více GPX souborů do jednoho. P
 * Volitelně se ignorovaná keš nejdřív zkopíruje do vybraného seznamu a až poté odebere ze zdrojového (vyžaduje Premium).
 
 **Sloučení GPX**
-* Libovolný počet souborů do jednoho: FULL, UNI, Garmin, GeoGet, GSAK, Cachly, Pocket Query, c:geo. Filtr typů keší, nic se tiše neztratí (co formát neuloží, ukáže okno po sloučení).
+* Libovolný počet souborů do jednoho, i smíchaných: c:geo, GSAK, GeoGet, Geodeep, Garmin, Cachly, Pocket Query.
+* Finálka jako přepsané souřadnice, nebo jako waypoint; obojí i s poznámkou přečte c:geo a GSAK. Cizí logy se nekopírují, soubor je díky tomu malý.
+* Filtr typů keší a volba vynechat keše, které finálku nemají. Keše se souřadnicemi jen v textu poznámky nejdřív nabídne k výběru.
 
 **Obecně**
 * Více účtů s oddělenými cookies; souřadnice a ignorování lze spustit pro víc účtů za sebou.
@@ -93,7 +95,7 @@ Všechno z okna jde spustit i bez něj: `python3 main.py PŘÍKAZ ...` (ve Windo
 | `coords` | nahrát souřadnice a poznámky z GPX / LOC |
 | `ignore`, `unignore` | přidat na ignore list nebo z něj odebrat |
 | `lists` | seznamy záložek účtu |
-| `gpx-merge` | sloučit GPX soubory (`--to merged.gpx --format garmin`) |
+| `gpx-merge` | sloučit GPX soubory (`--to merged.gpx --format corrected`) |
 | `diagnose` | zpráva pro podporu |
 
 Keše se zadávají přes `--codes "GC1ABC GC2DEF"`, `--file` (GPX / LOC / textový soubor / složka) nebo `--list` (seznam záložek). Užitečné přepínače:

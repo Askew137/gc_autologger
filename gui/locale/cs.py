@@ -503,30 +503,17 @@ CATALOG.update({
     "You have no bookmark list named '{name}'. Create it now?": 'Nemáte záložkový seznam s názvem „{name}“. Vytvořit ho teď?',
     'No files loaded.': 'Žádné soubory.',
     'Offer the choice to upload coordinates of archived caches too': 'Nabízet volbu nahrávat souřadnice i archivovaných keší',
-    'Output format:': 'Výstupní formát:',
     'Save as:': 'Uložit jako:',
     'Save the merged file as': 'Uložit sloučený soubor jako',
     'Saved {count} caches from {files} file(s) to {path}.': 'Uloženo {count} keší z {files} souborů do {path}.',
     'Select GPX file(s)': 'Vyberte GPX soubor(y)',
-    'Set as default': 'Nastavit jako výchozí',
     'The file already exists:\n{path}\nOverwrite it?': 'Soubor už existuje:\n{path}\nPřepsat ho?',
     'Updated to version {version}': 'Aktualizováno na verzi {version}',
     "What's new": 'Co je nového',
     'Where the merged file is saved...': 'Kam se sloučený soubor uloží...',
-    'most of the files are in this format': 'v tomto formátu je nejvíc souborů',
-    'your default': 'váš výchozí',
     '{count} duplicate(s) merged.': 'Sloučeno duplicit: {count}.',
     '{count} file(s) could not be read.': 'Soubory, které nešlo přečíst: {count}.',
     '{count} file(s) loaded.': 'Načteno souborů: {count}.',
-})
-
-CATALOG.update({
-    'FULL: everything the database has - original coordinates on the cache, the final (with the note) as an additional waypoint.': 'FULL: všechno, co je v databázi – původní souřadnice na keši, finálka (s poznámkou) jako vedlejší bod.',
-    'UNI: cache and final both at the final coordinates (some mobile apps then show the cache itself at the final); no original coordinates.': 'UNI: keš i finálka mají finální souřadnice (některé mobilní aplikace pak ukážou samotnou keš na finálce); bez původních souřadnic.',
-    'Garmin: for loading straight into a GPS - one waypoint per cache at the final coordinates, the note in the short description.': 'Garmin: pro přímé nahrání do GPS – jeden bod na keš na finálních souřadnicích, poznámka v krátkém popisu.',
-    'GeoGet: for further work in GeoGet - the cache itself without coordinates, the final as an additional waypoint (prefix FZ).': 'GeoGet: pro další práci v GeoGetu – samotná keš bez souřadnic, finálka jako vedlejší bod (předpona FZ).',
-    'GSAK: for further work in GSAK - final coordinates on the cache, the original ones and the note in GSAK fields.': 'GSAK: pro další práci v GSAKu – finální souřadnice na keši, původní a poznámka v polích GSAK.',
-    'Saved, but the {format} format cannot hold everything:': 'Uloženo, ale formát {format} neuloží všechno:',
 })
 
 CATALOG.update({
@@ -543,10 +530,6 @@ CATALOG.update({
 })
 
 CATALOG.update({
-    'Cachly: for loading straight into the Cachly app - one minimal waypoint per cache at the final coordinates (name, type and the note only).': 'Cachly: pro přímé nahrání do aplikace Cachly – jeden minimální bod na keš na finálních souřadnicích (jen název, typ a poznámka).',
-})
-
-CATALOG.update({
     '{n} caches had different final coordinates in different files; the one from the later file was kept': 'U {n} keší se finální souřadnice v jednotlivých souborech lišily; ponechány jsou ty z pozdějšího souboru.',
     'The notes of {n} caches differed between files and neither contained the other; the longer one was kept': 'Poznámky {n} keší se v souborech lišily a jedna neobsahovala druhou; ponechána je delší.',
     'Original coordinates of {n} caches cannot be stored in the {label} flavour and were dropped': 'Původní souřadnice {n} keší formát {label} neumí uložit, proto se vynechaly.',
@@ -559,6 +542,47 @@ CATALOG.update({
     'The own comment of {n} final waypoints differed from the note and was replaced by the note in the {label} flavour': 'Vlastní komentář {n} finálních bodů se lišil od poznámky a ve formátu {label} ho nahradila poznámka.',
     'GSAK/c:geo extension data (watch, premium, favourite points, emoji ...) of {n} caches is not part of the {label} flavour and was dropped': 'Rozšiřující data GSAK/c:geo (sledování, premium, oblíbené body, emoji ...) {n} keší nejsou součástí formátu {label} a vynechala se.',
     'GSAK/c:geo extension data of {n} additional waypoints is not part of the {label} flavour and was dropped': 'Rozšiřující data GSAK/c:geo {n} vedlejších bodů nejsou součástí formátu {label} a vynechala se.',
+})
+
+CATALOG.update({
+    'Final coordinates:': 'Finálka:',
+    "Single coordinates": "Jediné souřadnice",
+    "As a waypoint": "Jako waypoint",
+    'Leave out caches without a final': 'Vynechat keše bez finálky',
+    '{count} without a final left out.': 'Bez finálky vynecháno: {count}.',
+    '{n} of the caches left out have some coordinates in the text of their note - maybe the final. Their codes are in the console.': '{n} z vynechaných keší má v textu poznámky nějaké souřadnice, možná finálku. Jejich kódy jsou v konzoli.',
+    'Saved. Good to know:': 'Uloženo. Pro informaci:',
+    'It is not certain whether these {n} caches are at the final or at the default coordinates: {codes}. Without a login the program cannot find out.': 'U těchto {n} keší není jisté, jestli jsou na finálních, nebo výchozích souřadnicích: {codes}. Bez přihlášení to program nezjistí.',
+    'It is not certain whether these {n} caches are at the final or at the default coordinates: {codes}. Their listings could not be read.': 'U těchto {n} keší není jisté, jestli jsou na finálních, nebo výchozích souřadnicích: {codes}. Jejich listingy se nepodařilo načíst.',
+    '{n} caches had further finals at other coordinates; they were written into the note': '{n} keší mělo další finálky na jiných souřadnicích; ty se dopsaly do poznámky.',
+})
+
+CATALOG.update({
+    'Finals from notes': 'Finálky z poznámek',
+    '{n} caches have no final in the files, only coordinates in the text of the note. Tick those whose coordinates are the final. The doubtful ones are at the top and not ticked. Clicking a note opens the cache on the web.': '{n} keší nemá v souborech finálku, jen souřadnice v textu poznámky. Zaškrtněte ty, u kterých jde o finálku. Nejisté jsou nahoře a nezaškrtnuté. Kliknutím na poznámku otevřete keš na webu.',
+    'the note calls the coordinates wrong': 'poznámka říká, že jsou souřadnice špatně',
+    'suspiciously far away': 'podezřele daleko',
+    'several coordinates in the note': 'v poznámce je víc souřadnic',
+    'Use none': 'Nepřevzít nic',
+    'Use selected ({n})': 'Převzít vybrané ({n})',
+    'Final taken from the note: {count}.': 'Finálka převzata z poznámky: {count}.',
+    'Final coordinates taken from the text of this note.': 'Souřadnice finálky převzaty z textu této poznámky.',
+})
+
+CATALOG.update({
+    'The file has only one position of {n} caches (e.g. the Garmin format), so it cannot be told whether it is the final. The coordinates of all of them will be uploaded, even where they are just the default ones.\n\nContinue?':
+        'Soubor má u {n} keší jen jednu polohu (třeba formát Garmin), takže nejde poznat, jestli je to finálka. Nahrají se souřadnice všech, i když u některých půjde jen o výchozí.\n\nPokračovat?',
+})
+
+CATALOG.update({
+    'The files have only the final of {n} caches, not their default coordinates. To write the final as a waypoint, the default coordinates have to be looked up on Geocaching.com (about {minutes} min).\n\nLook them up?\n\nNo - the merge is cancelled. Without looking up, choose "Single coordinates".':
+        'Soubory mají u {n} keší jen finálku, ne výchozí souřadnice. Aby se finálka mohla uložit jako waypoint, je potřeba výchozí souřadnice dohledat na Geocaching.com (asi {minutes} min).\n\nDohledat je?\n\nNe – sloučení se zruší. Bez dohledávání zvolte „Jediné souřadnice“.',
+    'Looking up the default coordinates: {done} of {total}':
+        'Dohledávám výchozí souřadnice: {done} z {total}',
+    'The merge was cancelled, nothing was written.':
+        'Sloučení zrušeno, nic se nezapsalo.',
+    'Stop looking up':
+        'Zastavit dohledávání',
 })
 
 HELP.update({
@@ -651,7 +675,9 @@ HELP.update({
         "Úplné přepsání – vždy nahraje a nahradí cokoli, co je na webu aktuálně nastavené.\n\n"
         "Jen neupravené – nejdřív u každé keše na Geocaching.com zkontroluje stav a přeskočí ty, které už mají "
         "opravené souřadnice, takže vaše existující řešení se nikdy nepřepíše. Je to pomalejší (jeden "
-        "dodatečný požadavek na keš).",
+        "dodatečný požadavek na keš).\n\n"
+        "Souřadnice se nahrají jen u keší, které mají v souboru finálku. Ve formátu s jedinou polohou keše (třeba Garmin) to poznat "
+        "nejde, proto se z něj nahraje všechno.",
     ),
     "my_finds": (
         "Moje nálezy",
@@ -698,23 +724,25 @@ HELP.update({
     ),
     "gpx_merge": (
         "Sloučit GPX soubory",
-        "Nahrajte libovolné množství GPX souborů (Procházet soubory, nebo vložte cesty oddělené „;“) a uložte je jako JEDEN nový soubor.\n\n"
-        "Formáty jsou varianty exportů z geodeep.club (stejné keše zapsané různě):\n"
-        "FULL – všechno, co je v databázi: původní souřadnice na keši, finálka (s poznámkou) jako vedlejší bod.\n"
-        "UNI – keš i finálka mají finální souřadnice (některé mobilní aplikace pak ukážou samotnou keš na finálce); bez původních souřadnic.\n"
-        "Garmin – pro přímé nahrání do GPS: jeden bod na keš na finálních souřadnicích, poznámka v krátkém popisu.\n"
-        "GeoGet – pro další práci v GeoGetu: samotná keš bez souřadnic, finálka jako vedlejší bod (předpona FZ).\n"
-        "GSAK – pro další práci v GSAKu: finální souřadnice na keši, původní a poznámka v polích GSAK.\n"
-        "Cachly – pro přímé nahrání do aplikace Cachly – jeden minimální bod na keš na finálních souřadnicích (jen název, typ a poznámka).\n"
-        "Přečte se i pravý Pocket Query nebo export z c:geo (počítá se jako FULL / GSAK).\n\n"
+        "Nahrajte libovolné množství GPX souborů (Procházet soubory, nebo vložte cesty oddělené „;“) a uložte je jako JEDEN nový soubor. "
+        "Míchat můžete exporty z c:geo, GSAK, GeoGetu, geodeep.club, Cachly, Garminu i Pocket Query.\n\n"
+        "Jediné souřadnice – každá keš má jen jednu polohu, a to finálku, stejně jako ve formátu Garmin. Zařízení pak nepozná "
+        "vyřešenou keš od keše na výchozích souřadnicích, proto se mystery, multi, letterbox a Wherigo bez finálky vždy "
+        "vynechají. Na rozdíl od Garminu zůstává poznámka osobní poznámkou (ne krátkým popisem) a ukládají se i původní "
+        "souřadnice, pokud jsou známé: podle nich c:geo a GSAK poznají, že je keš upravená.\n\n"
+        "Jako waypoint – keš zůstane na výchozích souřadnicích a finálka je další waypoint. Tady můžou v souboru zůstat i keše "
+        "bez finálky, třeba kvůli poznámkám.\n\n"
+        "Obojí přečte c:geo i GSAK a jde to nahrát touto aplikací, včetně poznámek. Když má keš přepsané souřadnice a jinde "
+        "ještě waypoint s finálkou, platí přepsané souřadnice a to druhé místo se zapíše do poznámky.\n\n"
+        "Vynechat keše bez finálky – mysterky, multiny, letterboxy a wherigo, jejichž finálka není v žádném souboru, se do "
+        "nového souboru nezapíšou; jejich kódy vypíše konzole. Keše, které mají souřadnice jen v textu poznámky, nejdřív nabídne okno: "
+        "zaškrtnete ty, u kterých jde o finálku, a do poznámky se dopíše, že jsou z ní převzaté. Finálka uvedená v souboru "
+        "se nikdy nepřepíše.\n\n"
+        "Pro finálku jako waypoint jsou potřeba i výchozí souřadnice. Když v souborech nejsou (formát Garmin, někdy i jednotlivé "
+        "keše z c:geo), aplikace nabídne, že je dohledá na Geocaching.com.\n\n"
+        "Cizí logy se nekopírují: tvoří většinu velikosti a c:geo si je stáhne znovu.\n\n"
         "Typy keší: vypnuté typy zůstanou mimo nový soubor (i s vedlejšími body). Keš, u které soubor typ neuvádí, se vždy ponechá. "
         "Volba se pamatuje.\n\n"
-        "Když žádný nevyberete, použije se formát, ve kterém je nejvíc nahraných souborů. „Nastavit jako výchozí“ zajistí, "
-        "že se vždy použije vybraný formát.\n\n"
-        "Nic se tiše neztrácí: logy, atributy, popisy a vedlejší body (parkoviště, etapy ...) zůstanou ve všech formátech. "
-        "Co formát neuloží, se po sloučení vypíše v okně: původní souřadnice (UNI, Garmin, GeoGet), poznámka keše bez "
-        "finálky (FULL, UNI, GeoGet), skutečný krátký popis, který Garmin nahradí poznámkou, data rozšíření GSAK / c:geo "
-        "(všude kromě GSAK), vlastní název a datum finálního bodu (Garmin, GSAK). Nejúplnější výsledek dává FULL (nebo GSAK).\n\n"
         "Keš, která je ve více souborech, se zapíše jednou: údaje ze všech souborů se spojí, vyhraje delší poznámka a "
         "úplnější záznam. Cesta „Uložit jako“ se pamatuje, dokud ji nezměníte. Existující soubor se přepíše až po potvrzení.",
     ),

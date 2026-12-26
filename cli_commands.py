@@ -201,8 +201,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", action="append", default=[], metavar="PATH", required=True,
                    help=".gpx file or a folder of them (repeatable)")
     p.add_argument("--to", dest="merge_output", metavar="FILE", help="the new file (default: the 'Save as' path remembered by the GUI)")
-    p.add_argument("--format", dest="merge_format", choices=("auto",) + gpx_merge.FORMATS, default="auto",
-                   help="output format; auto = the saved default, else the one most files have")
+    p.add_argument("--format", dest="merge_format", choices=("auto",) + gpx_merge.MODES + gpx_merge.FORMATS, default="auto",
+                   help="corrected = the final as the coordinates of the cache, waypoint = as an additional waypoint (both "
+                        "for c:geo and GSAK, without logs); auto = the choice of the Merge GPX tab; the others are the "
+                        "flavours of geodeep.club")
+    p.add_argument("--finals-from-notes", action="store_true",
+                   help="when no file states the final but the note has exactly one pair of coordinates, use them as the final")
+    p.add_argument("--look-up", action="store_true",
+                   help="with --format waypoint: log in and look up default coordinates that the files do not have (Garmin and "
+                        "the like), about a second per cache")
+    p.add_argument("--keep-without-final", action="store_true",
+                   help="also write mystery, multi, letterbox and Wherigo caches whose final no file knows")
     p.add_argument("--skip-types", metavar="GROUPS",
                    help="leave these cache type groups out of the new file (comma separated, e.g. events,earth); "
                         "default: the setting of the Merge GPX tab")
@@ -504,17 +513,31 @@ def cmd_gpx_merge(args, out: Out) -> int:
         return EXIT_USAGE
     fmt = args.merge_format
     if fmt == "auto":
-        fmt = cfg.config.gpx_merge.default_format or gpx_merge.most_common_format(paths)
+        fmt = cfg.config.gpx_merge.mode
     excluded = build_filters(args, cfg.config, gpx=True).excluded_types
+
+    def listings(codes):
+        """Logs in only when the merge has something to compare."""
+        try:
+            return gpx_merge.listing_coordinates(open_session(args, out).client, codes)
+        except (LoginFailed, UsageError) as exc:
+            out.log(str(exc), "warning")
+            return None
+
     try:
-        res = gpx_merge.merge_gpx_files(paths, output, fmt, log=lambda m, l: out.log(m, l), excluded_types=excluded)
+        res = gpx_merge.merge_gpx_files(paths, output, fmt, log=lambda m, l: out.log(m, l), excluded_types=excluded,
+                                        skip_without_final=fmt in gpx_merge.MODES and not args.keep_without_final,
+                                        pick_from_notes=(lambda found: [f.code for f in found if not f.doubt]) if args.finals_from_notes else None,
+                                        note_mark="Final coordinates taken from the text of this note.",
+                                        listings=listings if args.look_up else None)
     except ValueError as exc:
         out.log(str(exc), "error")
         return EXIT_FAILED
     out.line(f"{res.waypoints_written} cache(s) from {res.files} file(s) written to {res.output_path} ({gpx_merge.FORMAT_LABELS[res.fmt]})")
     out.result("gpx-merge", True, {"output": res.output_path, "format": res.fmt, "caches": res.waypoints_written,
                                    "files": res.files, "duplicates": res.duplicates,
-                                   "filtered_out": res.filtered_out,
+                                   "filtered_out": res.filtered_out, "no_final": res.no_final, "from_note": res.from_note,
+                                   "original_from_listing": res.original_from_listing, "unsure": res.unsure,
                                    "skipped": [p for p, _ in res.skipped_files], "warnings": res.warnings})
     return EXIT_OK
 

@@ -255,7 +255,8 @@ def clamp_ui_scale(value) -> float:
 @dataclass
 class GpxMergeConfig:
     output_path: str = ""        # where the merged file is written (remembered until the user changes it)
-    default_format: str = ""     # "" = use the format most of the loaded files have; else one of gpx_merge.FORMATS
+    mode: str = "corrected"      # one of gpx_merge.MODES: the final as the coordinates of the cache / as a waypoint
+    skip_without_final: bool = True     # leave out mystery, multi ... caches whose final no file knows
     filters: FilterConfig = field(default_factory=FilterConfig)   # cache types left OUT of the merged file
 
 
@@ -536,7 +537,8 @@ class ConfigManager:
                 "ignore_copy_list_name": self.config.ignore_copy_list_name,
                 "last_seen_version": self.config.last_seen_version,
                 "gpx_merge": {"output_path": self.config.gpx_merge.output_path,
-                              "default_format": self.config.gpx_merge.default_format,
+                              "mode": self.config.gpx_merge.mode,
+                              "skip_without_final": self.config.gpx_merge.skip_without_final,
                               "filters": self.config.gpx_merge.filters.to_dict()},
                 "gui": asdict(self.config.gui),
                 "geodeep_notes": asdict(self.config.geodeep_notes),
@@ -675,7 +677,8 @@ class ConfigManager:
         )
         raw_merge = data.get("gpx_merge", {}) if isinstance(data.get("gpx_merge"), dict) else {}
         gpx_merge = GpxMergeConfig(output_path=str(raw_merge.get("output_path", "")),
-                                   default_format=str(raw_merge.get("default_format", "")),
+                                   mode="waypoint" if raw_merge.get("mode") == "waypoint" else "corrected",
+                                   skip_without_final=bool(raw_merge.get("skip_without_final", True)),
                                    filters=FilterConfig.from_dict(raw_merge.get("filters", {})))
 
         # Geodeep Notes

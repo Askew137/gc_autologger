@@ -8,8 +8,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from core import gpx_merge
-from core.gpx_merge import (FORMATS, FORMAT_LABELS, MergeResult, detect_format, merge_gpx_files,
-                            most_common_format)
+from core.gpx_merge import (FORMATS, FORMAT_LABELS, MODES, MergeResult, detect_format, merge_gpx_files)
 from core.gpx_parser import parse_gpx_file
 
 GEODEEP = ("full", "uni", "garmin", "geoget", "gsak")          # the flavours with a complete model of a cache
@@ -205,7 +204,9 @@ def canon(path):
 def test_formats_and_labels():
     assert FORMATS == GEODEEP + ("cachly",)
     assert FORMAT_LABELS == {"full": "FULL", "uni": "UNI", "garmin": "Garmin", "geoget": "GeoGet", "gsak": "GSAK",
-                             "cachly": "Cachly"}
+                             "cachly": "Cachly", "cgeo": "c:geo", "corrected": "Corrected coordinates",
+                             "waypoint": "Final as a waypoint"}
+    assert MODES == ("corrected", "waypoint")
 
 
 def test_detect_geodeep_flavours(geo):
@@ -215,7 +216,7 @@ def test_detect_geodeep_flavours(geo):
 
 def test_detect_other_sources(tmp_path):
     assert detect_format(write(tmp_path, "pq.gpx", pq_like())) == "full"          # genuine Pocket Query
-    assert detect_format(write(tmp_path, "cgeo.gpx", cgeo_like())) == "gsak"      # gsak namespace
+    assert detect_format(write(tmp_path, "cgeo.gpx", cgeo_like())) == "cgeo"
     assert detect_format(write(tmp_path, "g.gpx", plain_garmin())) == "garmin"    # no groundspeak:cache
     assert detect_format(write(tmp_path, "gs.gpx", head("x", creator="GSAK") + "</gpx>")) == "gsak"
     assert detect_format(write(tmp_path, "plain.gpx", '<gpx><wpt lat="1" lon="2"><name>GC1</name></wpt></gpx>')) == "full"
@@ -225,15 +226,6 @@ def test_detect_never_raises(tmp_path):
     assert detect_format(str(tmp_path / "missing.gpx")) == "full"
     assert detect_format(write(tmp_path, "bad.gpx", "<gpx><wpt")) == "full"
     assert detect_format(write(tmp_path, "empty.gpx", "")) == "full"
-
-
-def test_most_common_format(geo, tmp_path):
-    assert most_common_format([]) == "full"
-    assert most_common_format([geo["gsak"], geo["gsak"], geo["uni"]]) == "gsak"
-    assert most_common_format([geo["geoget"], geo["geoget"], geo["full"]]) == "geoget"
-    assert most_common_format([geo["garmin"], geo["gsak"]]) == "garmin"        # tie -> order of FORMATS
-    assert most_common_format([geo["gsak"], geo["uni"]]) == "uni"
-    assert most_common_format([str(tmp_path / "missing.gpx")]) == "full"
 
 
 # ---------------------------------------------------------------- same flavour: verbatim, no warnings
@@ -738,3 +730,308 @@ def test_cachly_output_is_minimal_and_says_what_it_dropped(tmp_path):
     assert "difficulty" not in text and "PK1AAA" not in text and "<author>" not in text
     assert len(res.warnings) == 2 and any("additional waypoints" in w for w in res.warnings)
     assert res.extra_waypoints == 0
+
+
+# ---------------------------------------------------------------- the two modes of the app (written the way c:geo does)
+
+def cg(code, lat, lon, note="", ctype="Unknown Cache", logs="", ext=""):
+    ns = f' xmlns:groundspeak="{GS_URI}"'
+    body = cache_body(code, short="By the owner", logs=logs, cdata=False).replace(ns, "").replace("Unknown Cache", ctype)
+    return (f'<wpt lat="{lat}" lon="{lon}"><name>{code}</name><desc>{code}</desc><sym>Geocache</sym><type>Geocache|{ctype}</type>'
+            f'{body}<gsak:wptExtension><gsak:FavPoints>3</gsak:FavPoints><gsak:GcNote>{note}</gsak:GcNote>{ext}</gsak:wptExtension></wpt>')
+
+
+def cg_child(code, prefix, lat, lon, kind, desc="", cmt="", user=True):
+    return (f'<wpt lat="{lat}" lon="{lon}"><name>{prefix}{code[2:]}</name><cmt>{cmt}</cmt><desc>{desc or kind}</desc><sym>{kind}</sym>'
+            f'<type>Waypoint|{kind}</type><gsak:wptExtension><gsak:Parent>{code}</gsak:Parent></gsak:wptExtension>'
+            + ("<cgeo:userdefined>true</cgeo:userdefined>" if user else "") + "</wpt>")
+
+
+def cgeo_file(tmp_path, *waypoints, name="cgeo.gpx"):
+    return write(tmp_path, name, '<gpx version="1.0" creator="c:geo - http://www.cgeo.org/" xmlns="http://www.topografix.com/GPX/1/0" '
+                 f'xmlns:groundspeak="{GS_URI}" xmlns:gsak="{GSAK_URI}" xmlns:cgeo="{CGEO_URI}">' + "".join(waypoints) + "</gpx>")
+
+
+O, F, OTHER = (51.0, 13.0), (51.1, 13.1), (51.2, 13.2)
+LOGS = ('<groundspeak:logs><groundspeak:log id="5"><groundspeak:type>Found it</groundspeak:type><groundspeak:finder id="1">X'
+        '</groundspeak:finder><groundspeak:text>TFTC</groundspeak:text></groundspeak:log></groundspeak:logs>')
+
+
+def as_cgeo(path):
+    """{code: what c:geo stores}: the note only from gsak:GcNote, corrected only by LatBeforeCorrect / the ORIGINAL waypoint."""
+    out = {}
+    for w in wpts(path):
+        ext, kind = w.find(GSAK + "wptExtension"), w.findtext(G + "type") or ""
+        if kind.startswith("Geocache"):
+            out[w.findtext(G + "name")] = {"at": point(w), "note": (ext.findtext(GSAK + "GcNote") or "") if ext is not None else "",
+                                           "orig": None, "before": ext is not None and ext.find(GSAK + "LatBeforeCorrect") is not None,
+                                           "finals": [], "others": []}
+        else:
+            rec = out[ext.findtext(GSAK + "Parent")]
+            if "Original" in kind:
+                rec["orig"] = point(w)
+            else:
+                rec["finals" if "Final" in kind else "others"].append(point(w))
+    return out
+
+
+def merged(tmp_path, mode, *files, **kw):
+    out = str(tmp_path / f"{mode}.gpx")
+    return merge_gpx_files(list(files), out, mode, **kw), as_cgeo(out), items(out)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("kind", ["corrected", "waypoint", "both, different", "both, same"])
+def test_modes_write_one_final_and_the_note_for_cgeo(tmp_path, mode, kind):
+    src = {"corrected": [cg("GC1AAA", *F, "My note"), cg_child("GC1AAA", "00", *O, "Original Coordinates", user=False)],
+           "waypoint": [cg("GC1AAA", *O, "My note"), cg_child("GC1AAA", "01", *F, "Final Location")],
+           "both, different": [cg("GC1AAA", *F, "My note"), cg_child("GC1AAA", "00", *O, "Original Coordinates", user=False),
+                               cg_child("GC1AAA", "01", *OTHER, "Final Location", cmt="first try")],
+           "both, same": [cg("GC1AAA", *F, "My note"), cg_child("GC1AAA", "00", *O, "Original Coordinates", user=False),
+                          cg_child("GC1AAA", "01", *F, "Final Location"), cg_child("GC1AAA", "02", 0.0, 0.0, "Final Location", user=False)]}[kind]
+    res, geo_, sent = merged(tmp_path, mode, cgeo_file(tmp_path, *src))
+    c = geo_["GC1AAA"]
+    if mode == "corrected":
+        assert (c["at"], c["orig"], c["before"], c["finals"]) == (F, O, True, [])
+    else:
+        assert (c["at"], c["orig"], c["before"], c["finals"]) == (O, None, False, [F])
+    assert c["note"].startswith("My note") and ("Final 2: N 51° 12.000 E 013° 12.000 (first try)" in c["note"]) == (kind == "both, different")
+    assert (sent["GC1AAA"].lat, sent["GC1AAA"].lon) == F and sent["GC1AAA"].is_modified_hint
+    assert detect_format(res.output_path) == "cgeo"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_modes_from_every_geodeep_flavour(geo, tmp_path, mode):
+    for fmt, path in geo.items():
+        res, geo_, sent = merged(tmp_path, mode, path)
+        a = geo_["GC1AAA"]
+        assert fx(a["note"]) == fx(A_NOTE), fmt
+        assert (a["at"] if mode == "corrected" else a["finals"][0]) == A_F and sent["GC1AAA"].lat == A_F[0]
+        if fmt in ("full", "gsak"):
+            assert (a["orig"] if mode == "corrected" else a["at"]) == A_O and not res.warnings
+        else:
+            assert a["orig"] is None and any("GC1AAA" in w and "Without a login" in w for w in res.warnings) == (mode == "waypoint")
+            assert sent["GC1AAA"].original is None and not sent["GC1AAA"].no_final      # still uploaded after the merge
+
+
+def test_modes_leave_out_logs_but_keep_the_gsak_note_and_the_description(tmp_path):
+    src = cgeo_file(tmp_path, cg("GC1AAA", *F, "My note", logs=LOGS), cg_child("GC1AAA", "00", *O, "Original Coordinates"),
+                    cg_child("GC1AAA", "01", 51.3, 13.3, "Parking Area", user=False), cg_child("GC1AAA", "02", *F, "Reference Point"))
+    res, geo_, _ = merged(tmp_path, "corrected", src)
+    text = open(res.output_path, encoding="utf-8").read()
+    assert "TFTC" not in text and "By the owner" in text and "FavPoints" in text
+    assert geo_["GC1AAA"]["others"] == [(51.3, 13.3)]            # parking stays, the copy of the final does not
+
+
+def test_caches_without_a_final_are_left_out_and_named(tmp_path):
+    src = cgeo_file(tmp_path,
+                    cg("GC1AAA", *O), cg_child("GC1AAA", "01", 0.0, 0.0, "Final Location", user=False),      # nothing known
+                    cg("GC2BBB", *O, "A=1\nN51° 06,000 E013° 06,000", ctype="Multi-cache"),                  # only in the text
+                    cg("GC3CCC", *F, "Finale N 51° 06.000 E 013° 06.000"),            # the file does not say that this is the final
+                    cg("GC4DDD", *O, ctype="Traditional Cache"),                                             # needs no final
+                    cg("GC5EEE", *O), cg_child("GC5EEE", "00", *O, "Original Coordinates"))                  # "corrected" to the same place
+    res, geo_, _ = merged(tmp_path, "corrected", src, skip_without_final=True)
+    assert set(geo_) == {"GC4DDD"}
+    assert res.no_final == ["GC1AAA", "GC2BBB", "GC3CCC", "GC5EEE"] and res.no_final_in_note == ["GC2BBB", "GC3CCC"]
+    res, geo_, _ = merged(tmp_path, "corrected", src)
+    assert len(geo_) == 5 and res.no_final == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_merging_a_merged_file_changes_nothing(tmp_path, mode):
+    src = cgeo_file(tmp_path, cg("GC1AAA", *F, "My note"), cg_child("GC1AAA", "00", *O, "Original Coordinates", user=False),
+                    cg_child("GC1AAA", "01", *OTHER, "Final Location"), cg_child("GC1AAA", "02", 51.3, 13.3, "Parking Area"))
+    first, _, _ = merged(tmp_path, mode, src)
+    again = str(tmp_path / "again.gpx")
+    merge_gpx_files([first.output_path], again, mode)
+    assert canon(again) == canon(first.output_path)
+
+
+def test_a_final_marked_as_wrong_is_not_the_one_used(tmp_path):
+    src = cgeo_file(tmp_path, cg("GC1AAA", *O), cg_child("GC1AAA", "01", *F, "Final Location"),
+                    cg_child("GC1AAA", "02", *OTHER, "Final Location", cmt="falsch"))
+    assert merged(tmp_path, "waypoint", src)[1]["GC1AAA"]["finals"] == [F]
+
+
+# ---------------------------------------------------------------- finals that are only in the text of the note
+
+IN_NOTE = "A=1 B=2\nN51° 06,000 E013° 06,000"
+
+
+def notes_file(tmp_path):
+    return cgeo_file(tmp_path,
+                     cg("GC1AAA", *O, IN_NOTE, ctype="Multi-cache"),
+                     cg("GC2BBB", *O, "N 51° 06.000 E 013° 06.000 falsch"),
+                     cg("GC3CCC", *O, "St.2 N51° 06.000 E013° 06.000\nFN N51° 07.000 E013° 07.000\nN51° 08.000 E013° 08.000"),
+                     cg("GC4DDD", *O, "N 51° 06.000 E 012° 06.000"),                                       # a typo in the degrees
+                     cg("GC5EEE", *F, IN_NOTE + " N51° 12.000 E013° 12.000"), cg_child("GC5EEE", "00", *O, "Original Coordinates"),
+                     cg("GC6FFF", *O, "no coordinates here"),
+                     cg("GC7GGG", *O, IN_NOTE, ctype="Traditional Cache"))
+
+
+def test_finals_in_notes_are_offered_with_their_doubts(tmp_path):
+    offered = []
+    res, geo_, _ = merged(tmp_path, "corrected", notes_file(tmp_path), skip_without_final=True,
+                          pick_from_notes=lambda found: offered.extend(found) or [])
+    assert {f.code: f.doubt for f in offered} == {"GC1AAA": "", "GC2BBB": "bad", "GC3CCC": "several", "GC4DDD": "far"}
+    assert offered[2].point == pytest.approx((51 + 7 / 60, 13 + 7 / 60)) and 13000 < offered[0].distance < 14000
+    assert set(geo_) == {"GC5EEE", "GC7GGG"} and res.from_note == []                  # nothing chosen = nothing used
+    assert res.no_final_in_note == ["GC1AAA", "GC2BBB", "GC3CCC", "GC4DDD"] and "GC6FFF" in res.no_final
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_chosen_final_from_the_note_is_used_and_said_in_the_note(tmp_path, mode):
+    res, geo_, sent = merged(tmp_path, mode, notes_file(tmp_path), skip_without_final=True, note_mark="Taken from the note.",
+                             pick_from_notes=lambda found: ["GC1AAA", "GC5EEE"])        # GC5EEE was not offered: its final stays
+    a, e = geo_["GC1AAA"], geo_["GC5EEE"]
+    assert (a["at"] if mode == "corrected" else a["finals"][0]) == pytest.approx(F)
+    assert (a["orig"] if mode == "corrected" else a["at"]) == O
+    assert a["note"] == IN_NOTE + "\nTaken from the note." and "Taken" not in e["note"]
+    assert (e["at"] if mode == "corrected" else e["finals"][0]) == F
+    assert res.from_note == ["GC1AAA"] and "GC1AAA" not in res.no_final and sent["GC1AAA"].is_modified_hint
+
+
+def test_an_unmarked_position_is_reported_when_the_note_calls_it_the_final(tmp_path):
+    start_and_final = "N 51° 00.000 E 013° 00.000\nN +100 E +100\nFN: N51° 06.000 E013° 06.000"
+    path = cgeo_file(tmp_path,
+                     cg("GC1AAA", *O, start_and_final, ctype="Multi-cache"),                  # still at the start of the calculation
+                     cg("GC2BBB", *F, start_and_final, ctype="Multi-cache"),                  # at the final, but the file does not say so
+                     cg("GC3CCC", *O, "N 51° 00.000 E 013° 00.000\nN51° 06.000 E013° 06.000"),
+                     cg("GC4DDD", *F, IN_NOTE), cg("GC5EEE", *O, ctype="Earthcache"))
+    offered = []
+    res, geo_, _ = merged(tmp_path, "corrected", path, skip_without_final=True, pick_from_notes=lambda found: offered.extend(found) or [])
+    assert [f.code for f in offered] == ["GC1AAA", "GC3CCC"] and all(f.point == pytest.approx(F) and not f.doubt for f in offered)
+    assert set(geo_) == {"GC5EEE"} and res.no_final == res.no_final_in_note == ["GC1AAA", "GC2BBB", "GC3CCC", "GC4DDD"]
+
+
+# ---------------------------------------------------------------- a final without original coordinates: ask the listing
+
+def marked(path):
+    """The caches come from a file with a single position per cache."""
+    text = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("</wpt>", '<PositionIsFinal xmlns="urn:gc-autologger"/></wpt>'))
+    return path
+
+
+def test_default_coordinates_are_looked_up_for_the_waypoint(tmp_path):
+    path = marked(cgeo_file(tmp_path, *(cg(c, *F, IN_NOTE) for c in ("GC1AAA", "GC2BBB", "GC3CCC"))))
+    asked = []
+
+    def listings(codes):
+        asked.append(codes)
+        return {"GC1AAA": O, "GC2BBB": F, "GC3CCC": None}
+    for skip in (False, True):
+        asked.clear()
+        res, geo_, sent = merged(tmp_path, "waypoint", path, skip_without_final=skip, listings=listings)
+        assert asked == [["GC1AAA", "GC2BBB", "GC3CCC"]]
+        assert geo_["GC1AAA"]["at"] == O and sent["GC1AAA"].original == O and not sent["GC1AAA"].no_final
+        assert ("GC2BBB" in geo_) != skip and not sent["GC3CCC"].no_final                # GC2BBB: it has no final after all
+        if not skip:
+            assert not geo_["GC2BBB"]["finals"] and sent["GC2BBB"].no_final
+        assert (res.original_from_listing, res.final_at_listing, res.unsure) == (["GC1AAA"], ["GC2BBB"], ["GC3CCC"])
+        assert len(res.warnings) == 1 and "GC3CCC" in res.warnings[0] and "could not be read" in res.warnings[0]
+
+
+def test_single_caches_of_a_cgeo_file_are_asked_about_too(tmp_path):
+    path = cgeo_file(tmp_path, cg("GC1AAA", *F, IN_NOTE), cg("GC2BBB", *F, IN_NOTE),
+                     cg("GC3CCC", *F, ""), cg_child("GC3CCC", "FN", *F, "Final Location"),
+                     cg("GC4DDD", *F, IN_NOTE), cg_child("GC4DDD", "00", *O, "Original Coordinates"),
+                     cg("GC5EEE", *F, IN_NOTE, ctype="Earthcache"))
+    asked, web = [], lambda codes: {"GC1AAA": O, "GC2BBB": F, "GC3CCC": O}
+    run = lambda mode, answer, skip: merged(tmp_path, mode, path, skip_without_final=skip, listings=web,
+                                            confirm_listings=lambda n: asked.append(n) or answer)
+    for skip in (False, True):
+        res, geo_, sent = run("waypoint", True, skip)
+        assert asked.pop() == 3 and set(geo_) == {"GC1AAA", "GC2BBB", "GC3CCC", "GC4DDD", "GC5EEE"} and not res.warnings
+        assert {c for c, i in sent.items() if not i.no_final} == {"GC1AAA", "GC3CCC", "GC4DDD"} and geo_["GC1AAA"]["at"] == O
+    with pytest.raises(gpx_merge.MergeCancelled):
+        run("waypoint", False, False)
+    asked.clear()
+    run("corrected", False, True)
+    assert not asked                                                     # single coordinates do not need them
+
+
+def test_without_a_login_the_codes_are_listed_and_the_merge_goes_on(tmp_path):
+    path = marked(cgeo_file(tmp_path, cg("GC1AAA", *F, IN_NOTE)))
+    for listings in (None, lambda codes: None):
+        res, geo_, _ = merged(tmp_path, "waypoint", path, listings=listings, confirm_listings=lambda n: True)
+        assert "GC1AAA" in geo_ and res.unsure == ["GC1AAA"] and "Without a login" in res.warnings[0]
+
+
+def test_no_login_when_the_files_have_everything(tmp_path):
+    never = lambda codes: pytest.fail("the web must not be asked")
+    clear = cgeo_file(tmp_path, cg("GC4DDD", *F, IN_NOTE), cg_child("GC4DDD", "00", *O, "Original Coordinates"),
+                      cg("GC5EEE", *O, "", ctype="Traditional Cache"))
+    assert merged(tmp_path, "corrected", clear, listings=never)[0].warnings == []
+
+
+def test_which_caches_have_a_final_in_the_file(geo, tmp_path):
+    path = cgeo_file(tmp_path, cg("GC1AAA", *O, "A=1"), cg("GC2BBB", *F, IN_NOTE), cg_child("GC2BBB", "00", *O, "Original Coordinates"),
+                     cg("GC3CCC", *O, "", ctype="Earthcache"), cg_child("GC3CCC", "FN", *O, "Final Location"))
+    assert {c: i.no_final for c, i in items(path).items()} == {"GC1AAA": True, "GC2BBB": False, "GC3CCC": True}
+    for fmt in ("garmin", "geoget", "uni"):
+        assert not any(i.no_final for i in items(geo[fmt]).values()), fmt               # cannot be told: everything counts
+
+
+def test_listing_reader_gives_up_when_the_web_does_not_answer():
+    class Client:
+        calls = 0
+        def get_cache_user_status(self, code): self.calls += 1; return {"posted": None}
+    c = Client()
+    assert gpx_merge.listing_coordinates(c, ["GC1", "GC2", "GC3", "GC4", "GC5"]) == dict.fromkeys(["GC1", "GC2", "GC3", "GC4", "GC5"])
+    assert c.calls == 3
+
+
+def test_a_final_at_the_default_coordinates_is_not_marked_as_corrected(tmp_path):
+    path = cgeo_file(tmp_path, cg("GC1AAA", *O, "the box is right here"), cg_child("GC1AAA", "FN", *O, "Final Location"))
+    res, geo_, sent = merged(tmp_path, "corrected", path, skip_without_final=True, listings=lambda codes: {c: O for c in codes})
+    assert geo_["GC1AAA"]["at"] == O and geo_["GC1AAA"]["orig"] is None and sent["GC1AAA"].original is None
+    source = items(path)["GC1AAA"]                                  # uploading the export itself: the listing decides
+    assert source.is_modified_hint and source.original is None
+
+
+def test_merging_the_result_again_does_not_grow_the_note(tmp_path):
+    note = "A=1\nN51° 06.000 E013° 06.000"
+    path = cgeo_file(tmp_path, cg("GC1AAA", *O, note),
+                     cg_child("GC1AAA", "FN", *F, "Final Location", cmt="Persönliche Notiz 1"))
+    first, second = tmp_path / "1", tmp_path / "2"
+    first.mkdir(), second.mkdir()
+    merged(first, "waypoint", path)
+    _, geo_, sent = merged(second, "corrected", str(first / "waypoint.gpx"))
+    assert geo_["GC1AAA"]["note"] == note and geo_["GC1AAA"]["orig"] == O and sent["GC1AAA"].original == O
+
+
+def test_the_description_of_the_owner_is_not_uploaded_as_a_note(tmp_path):
+    empty = 'long_description html="False">'
+    body = cache_body("Gamma", short="Solve the puzzle first").replace(empty, empty + '&lt;img src="a.jpg"/&gt;')
+    listing = write(tmp_path, "listing.gpx", head("x") + cache_wpt("GC3CCC", 1.5, 103.5, "Gamma", body) + "</gpx>")
+    assert "a.jpg" in open(listing, encoding="utf-8").read() and items(listing)["GC3CCC"].note == ""
+    assert items(cgeo_file(tmp_path, cg("GC1AAA", *O, "")))["GC1AAA"].note == ""          # an empty note field is an empty note
+
+
+def test_a_file_without_default_coordinates_asks_before_looking_them_up(geo, tmp_path):
+    questions, looked_up = [], []
+
+    def run(mode, answer):
+        questions.clear(), looked_up.clear()
+        return merged(tmp_path, mode, geo["garmin"], confirm_listings=lambda n: questions.append(n) or answer,
+                      listings=lambda codes: looked_up.extend(codes) or {c: A_O for c in codes})
+    res, geo_, sent = run("waypoint", True)
+    a = geo_["GC1AAA"]
+    assert questions and looked_up and a["at"] == A_O and a["finals"][0] == A_F and sent["GC1AAA"].original == A_O and not res.warnings
+    default = merged(tmp_path, "waypoint", geo["garmin"], confirm_listings=lambda n: True, listings=lambda codes: {c: A_F for c in codes})
+    assert default[2]["GC1AAA"].no_final and default[0].final_at_listing         # looked up: it was the default position
+    with pytest.raises(gpx_merge.MergeCancelled):
+        run("waypoint", False)
+    assert questions and not looked_up
+    res, geo_, sent = run("corrected", True)                             # single coordinates do without them
+    assert not questions and not looked_up and not res.warnings and not sent["GC1AAA"].no_final
+
+
+def test_looking_up_can_be_stopped():
+    class Client:
+        def get_cache_user_status(self, code): return {"posted": (1.0, 2.0)}
+    done = []
+    found = gpx_merge.listing_coordinates(Client(), ["GC1", "GC2", "GC3"], lambda i, n: done.append((i, n)), lambda: len(done) == 2)
+    assert found == {"GC1": (1.0, 2.0), "GC2": (1.0, 2.0), "GC3": None} and done == [(1, 3), (2, 3)]

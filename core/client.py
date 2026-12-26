@@ -21,6 +21,7 @@ except ImportError:
 
 from core.converter import gc_code_to_cache_id, log_id_to_gl_code
 from core.config import get_base_dir
+from core.gpx_parser import coords_in_text
 
 
 class _BackoffSession(requests.Session if requests else object):
@@ -675,9 +676,10 @@ class GeocachingClient:
         """
         Fetch cache listing once and determine both modified coordinates status
         and personal cache note existence in a single HTTP request.
-        Returns: {'is_coords_modified': bool|None, 'has_personal_note': bool|None}
+        Returns: {'is_coords_modified': bool|None, 'has_personal_note': bool|None,
+                  'current': (lat, lon)|None - the coordinates the page shows, 'posted': (lat, lon)|None - the original ones}
         """
-        status = {"is_coords_modified": None, "has_personal_note": None}
+        status = {"is_coords_modified": None, "has_personal_note": None, "current": None, "posted": None}
         try:
             resp = self.session.get(f"{self.BASE_URL}/geocache/{gc_code}", timeout=10)
             if resp.status_code == 200:
@@ -692,6 +694,15 @@ class GeocachingClient:
                     status["is_coords_modified"] = (match_coords.group(1).lower() == "true")
                 else:
                     status["is_coords_modified"] = False
+                shown = re.search(r'<span id="uxLatLon"[^>]*>(.*?)</span>', html_text, re.DOTALL)      # as c:geo GCConstants
+                current = coords_in_text(html.unescape(shown.group(1))) if shown else []
+                status["current"] = current[0] if current else None
+                if status["is_coords_modified"]:
+                    old = re.search(r'"oldLatLngDisplay"\s*:\s*"([^"]+)"', html_text)
+                    posted = coords_in_text(html.unescape(old.group(1).replace("\\u0027", "'").replace("\\u00b0", "°"))) if old else []
+                    status["posted"] = posted[0] if posted else None
+                else:
+                    status["posted"] = status["current"]
 
                 # 2. Personal note existence check
                 match_note = re.search(r'<div id="srOnlyCacheNote"[^>]*>(.*?)</div>', html_text, re.DOTALL)

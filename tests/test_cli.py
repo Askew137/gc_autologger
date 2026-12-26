@@ -31,6 +31,7 @@ class FakeClient(DryRunClient):
     def switch_account(self, username, password=None): return True, "ok"
     def load_cookies(self, username=None): return True
     def is_logged_in(self): return True
+    def get_cache_user_status(self, gc_code): return {"posted": (0.0, 0.0)}      # the listing is somewhere else than the file
     def ensure_valid_session(self, force=False): return True
     def is_cache_found(self, code): return (code in self.found, None)
     def is_cache_filtered(self, code, filters=None): return bool(filters and filters.is_excluded(EARTH.get(code, 2)))
