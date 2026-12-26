@@ -858,6 +858,14 @@ def _new_in_comment(comment: str, note: str, final: Point) -> str:
     return "\n".join(new)
 
 
+def _is_said(text: str, note: str, elems: Iterable[ET.Element]) -> bool:
+    """Is the text already in the note (however it is spaced), or a longer one in the listing / another waypoint?"""
+    if re.sub(r"\s+", "", text) in re.sub(r"\s+", "", note):
+        return True
+    letters = re.sub(r"[\W_]+", "", text).lower()
+    return len(letters) >= 8 and any(letters in re.sub(r"[\W_]+", "", clean_note_text(" ".join(x.itertext()))).lower() for x in elems)
+
+
 def _from_single_position(rec: _Record) -> bool:
     return any(c.single and _close(c.final, rec.final) for c in rec.contribs)
 
@@ -885,6 +893,16 @@ def _emit_mode(rec: _Record, mode: str, stats: Counter) -> List[ET.Element]:
         comment = _new_in_comment(comment, note, F)
         if comment:
             lines.insert(0, "Final: " + comment)
+    if F is not None:
+        # the user's own waypoints that are not written (see _is_copy_of_final): what the user typed there is nowhere else
+        written = [w] + [e for e in rec.extras if not _is_final_child(e) and not _is_orig_child(e) and not _is_copy_of_final(e, F)]
+        for e in (e for e in rec.extras if _is_user_defined(e) and (_is_final_child(e) or _is_copy_of_final(e, F))
+                  and not _is_orig_child(e) and _wpt_point(e)):
+            pt = _wpt_point(e)
+            said = "\n".join([note, comment] + lines)
+            text = _new_in_comment(clean_note_text(_ctext(e, "cmt")), said, pt)
+            if text and not _is_said(text, said, written):
+                lines.append(("Final: " if _close(pt, F) and not coords_in_text(text) else "") + text)
     note = "\n".join(([note] if note else []) + lines)
 
     _set_coords(w, (O if mode == "waypoint" else None) or F or rec.plain)
@@ -898,7 +916,7 @@ def _emit_mode(rec: _Record, mode: str, stats: Counter) -> List[ET.Element]:
 
     out = [w]
     extras = [e for e in rec.extras if not _is_final_child(e) and not _is_orig_child(e)
-              and not (F is not None and _close(_wpt_point(e), F) and _is_user_defined(e))]     # a second copy of the final
+              and not _is_copy_of_final(e, F)]
     taken = {_ctext(e, "name").upper() for e in extras}
     if F is not None and mode == "waypoint":
         out.append(_child_wpt(rec, taken, ["FZ"] + [f"F{i}" for i in range(1, 100)], F, "Final", "Final Location", comment, True))
@@ -915,6 +933,11 @@ def _emit_mode(rec: _Record, mode: str, stats: Counter) -> List[ET.Element]:
 def _is_user_defined(e: ET.Element) -> bool:
     return (_ctext(e, "userdefined").lower() == "true"
             or _ctext(_child(e, "wptExtension", _is_gsak), "Child_ByGSAK").lower() == "true")
+
+
+def _is_copy_of_final(e: ET.Element, final: Optional[Point]) -> bool:
+    """A waypoint the user (or c:geo, from the note) made at the very place of the final."""
+    return final is not None and _close(_wpt_point(e), final) and _is_user_defined(e)
 
 
 def _emit_extras(rec: _Record, target: str, stats: Counter) -> List[ET.Element]:

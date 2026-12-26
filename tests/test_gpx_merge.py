@@ -1002,6 +1002,27 @@ def test_merging_the_result_again_does_not_grow_the_note(tmp_path):
     assert geo_["GC1AAA"]["note"] == note and geo_["GC1AAA"]["orig"] == O and sent["GC1AAA"].original == O
 
 
+@pytest.mark.parametrize("mode", MODES)
+def test_what_the_user_typed_at_a_copy_of_the_final_goes_into_the_note(tmp_path, mode):
+    """Such waypoints are not written; a comment that repeats the note or only the position adds nothing."""
+    path = cgeo_file(tmp_path, cg("GC1AAA", *F, "My note"), cg_child("GC1AAA", "00", *O, "Original Coordinates", user=False),
+                     cg_child("GC1AAA", "01", *F, "Physical Stage", cmt="Under a stone"),
+                     cg_child("GC1AAA", "02", *F, "Reference Point", cmt="My note"),
+                     cg_child("GC1AAA", "07", *F, "Reference Point", cmt="Under a stone"),
+                     cg_child("GC1AAA", "03", *F, "Final Location", cmt="N 51° 06.000 E 013° 06.000"),
+                     cg_child("GC1AAA", "04", *O, "Final Location", cmt="Answer the questions"),
+                     cg_child("GC1AAA", "S1", *OTHER, "Virtual Stage", cmt="Go 935 m in 95 degrees", user=False),
+                     cg_child("GC1AAA", "06", *F, "Reference Point", cmt="935m in 95 degrees"),
+                     cg_child("GC1AAA", "05", 0.0, 0.0, "Final Location", cmt="By the owner", user=False))
+    first, second = tmp_path / "1", tmp_path / "2"
+    first.mkdir(), second.mkdir()
+    _, geo_, sent = merged(first, mode, path)
+    note = "My note\nFinal: Under a stone\nAnswer the questions"
+    assert geo_["GC1AAA"]["note"] == note and geo_["GC1AAA"]["others"] == [OTHER]
+    assert (sent["GC1AAA"].lat, sent["GC1AAA"].lon) == F
+    assert merged(second, mode, str(first / f"{mode}.gpx"))[1]["GC1AAA"]["note"] == note          # does not grow
+
+
 def test_the_description_of_the_owner_is_not_uploaded_as_a_note(tmp_path):
     empty = 'long_description html="False">'
     body = cache_body("Gamma", short="Solve the puzzle first").replace(empty, empty + '&lt;img src="a.jpg"/&gt;')
