@@ -34,10 +34,10 @@ from gui.help import help_button
 from operations.cache_logger import format_answer_message
 
 # One quiet palette: dark panels, one accent (blue links), green = send, grey = everything else.
-_PANEL = ("#f4f4f5", "#181818")
+_PANEL = ("#faf3e8", "#181818")
 _FIELD = ("#ffffff", "#141414")
-_LINK = ("#2563eb", "#60a5fa")
-_LINK_HOVER = ("#1d4ed8", "#93c5fd")
+_LINK = ("#2f5d62", "#60a5fa")
+_LINK_HOVER = ("#23474b", "#93c5fd")
 _GREY_BTN = theme.NEUTRAL_BTN
 _GREY_BTN_HOVER = theme.NEUTRAL_BTN_HOVER
 _HAND = "pointinghand" if sys.platform == "darwin" else "hand2"
@@ -262,7 +262,7 @@ class AnswerWindow:
 
         # right column
         ctk.CTkLabel(body, text=tr("Message preview"), font=ctk.CTkFont(weight="bold")).grid(row=0, column=1, sticky="w", padx=(10, 0))
-        self.txt_preview = ctk.CTkTextbox(body, wrap="word", fg_color=_PANEL, text_color=("#27272a", "#d4d4d8"))
+        self.txt_preview = ctk.CTkTextbox(body, wrap="word", fg_color=_PANEL, text_color=("#2d241a", "#d4d4d8"))
         self.txt_preview.grid(row=1, column=1, sticky="nsew", padx=(10, 0), pady=(8, 0))
         self.txt_preview.configure(state="disabled")
         self.lbl_sendto = ctk.CTkLabel(body, text="", text_color=theme.TEXT_MUTED, font=ctk.CTkFont(size=12), anchor="w", height=36)

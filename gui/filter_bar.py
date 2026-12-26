@@ -29,12 +29,12 @@ ICON_SIZE = 36            # icon edge in points
 BTN_W, BTN_H = 44, 42     # button size in points
 BTN_GAP = 4
 PER_ROW_WRAPPED = 4
-_LIT_BG = ("#dbeafe", "#1e3a5f")
-_LIT_HOVER = ("#bfdbfe", "#274a78")
+_LIT_BG = ("#fbe3b5", "#1e3a5f")
+_LIT_HOVER = ("#f6d596", "#274a78")
 _LIT_BORDER = theme.ACCENT_BLUE
-_DIM_BG = ("#e4e4e7", "#1b1b1b")
-_DIM_HOVER = ("#d4d4d8", "#26262b")
-_DIM_BORDER = ("#c4c4cc", "#2f2f33")
+_DIM_BG = ("#ece1d0", "#1b1b1b")
+_DIM_HOVER = ("#e2d5c0", "#26262b")
+_DIM_BORDER = ("#cdbb9f", "#2f2f33")
 _IS_MAC = sys.platform == "darwin"
 
 

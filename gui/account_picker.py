@@ -12,9 +12,9 @@ import gui.theme as theme
 
 MAX_LIST_HEIGHT = 260
 ROW_HEIGHT = 34
-_CHIP_BG = ("#dbeafe", "#1e3a5f")          # same blue as a lit cache type icon
-_CHIP_OFF = ("#e4e4e7", "#1b1b1b")
-_CROSS_HOVER = ("#fecaca", "#7f1d1d")
+_CHIP_BG = ("#fbe3b5", "#1e3a5f")          # same as a lit cache type icon
+_CHIP_OFF = ("#ece1d0", "#1b1b1b")
+_CROSS_HOVER = ("#f3c9bd", "#7f1d1d")
 
 
 class AccountPicker(ctk.CTkFrame):

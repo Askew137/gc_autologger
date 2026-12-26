@@ -240,7 +240,7 @@ class AiAssistantDialog:
         holder = ctk.CTkFrame(dlg, fg_color="transparent")
         holder.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         # a plain Listbox scrolls natively (mouse wheel, trackpad, arrow keys), a stack of buttons did not
-        lst = tk.Listbox(holder, bg=theme.resolve(("#ffffff", "#1b1b1f")), fg=theme.resolve(("#18181b", "#e4e4e7")),
+        lst = tk.Listbox(holder, bg=theme.resolve(("#ffffff", "#1b1b1f")), fg=theme.resolve(("#2d241a", "#e4e4e7")),
                          selectbackground=theme.resolve(theme.ACCENT_BLUE),
                          selectforeground="#ffffff", activestyle="none", borderwidth=0, highlightthickness=0,
                          font=("Menlo", 13), exportselection=False)
