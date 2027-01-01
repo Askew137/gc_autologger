@@ -7,6 +7,7 @@ interactive config/accounts manager, real-time logging console, and progress tra
 from __future__ import annotations
 
 import copy
+import math
 import os
 import re
 import sys
@@ -5354,12 +5355,9 @@ class UltimateApp:
         try:
             dialog = ctk.CTkToplevel(self.root)
             dialog.title(tr("Operation complete"))
-            dialog.geometry("380x250")
             dialog.resizable(False, False)
             dialog.transient(self.root)
             dialog.attributes("-topmost", True)
-
-            self._center_toplevel(dialog, 380, 250)
 
             card = ctk.CTkFrame(dialog, fg_color=theme.CARD_BG, corner_radius=8)
             card.pack(fill="both", expand=True, padx=16, pady=16)
@@ -5381,7 +5379,7 @@ class UltimateApp:
                 ctk.CTkLabel(stats_frame, text=tr("• Skipped (Already modified): {skipped}", skipped=skipped), font=ctk.CTkFont(size=13), text_color=theme.ACCENT_BLUE).pack(anchor="w", pady=2)
             fail_color = theme.ACCENT_RED if failed > 0 else theme.TEXT_MUTED
             ctk.CTkLabel(stats_frame, text=tr("• Failed: {failed}", failed=failed), font=ctk.CTkFont(size=13), text_color=fail_color).pack(anchor="w", pady=2)
-            ctk.CTkLabel(stats_frame, text=tr("• Elapsed time: {elapsed:.1f}s", elapsed=elapsed), font=ctk.CTkFont(size=12), text_color=theme.TEXT_MUTED).pack(anchor="w", pady=2)
+            ctk.CTkLabel(stats_frame, text=tr("• Elapsed time: {elapsed:.1f}s", elapsed=elapsed), font=ctk.CTkFont(size=13), text_color=theme.TEXT_MUTED).pack(anchor="w", pady=2)
 
             btn_ok = ctk.CTkButton(
                 card,
@@ -5392,6 +5390,12 @@ class UltimateApp:
                 command=dialog.destroy
             )
             btn_ok.pack(pady=(12, 10))
+
+            # as big as its content: a fixed height squeezed the button when the 'Skipped' line was there
+            dialog.update_idletasks()
+            scale = self._window_scale()
+            self._center_toplevel(dialog, max(380, math.ceil(dialog.winfo_reqwidth() / scale)),
+                                  max(230, math.ceil(dialog.winfo_reqheight() / scale)))
 
             dialog.bind("<Return>", lambda e: dialog.destroy())
             dialog.bind("<Escape>", lambda e: dialog.destroy())

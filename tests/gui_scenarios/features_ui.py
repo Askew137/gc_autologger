@@ -243,6 +243,16 @@ def main(app):
     app._maybe_show_whats_new(); pump(app, 0.2)
     check(app.whats_new_window is None, "and only once")
 
+    # --- summary after a run: every line fits, the button is not squeezed
+    for res in ({"success": 54, "skipped": 6, "failed": 0, "elapsed_seconds": 84.7}, {"success": 1, "failed": 2}):
+        app._show_completion_dialog("Bulk logging", res); pump(app, 0.5)
+        dialog = [w for w in root.winfo_children() if isinstance(w, ga.ctk.CTkToplevel)][-1]
+        card = [w for w in dialog.winfo_children() if isinstance(w, ga.ctk.CTkFrame)][0]
+        ok = [w for w in card.winfo_children() if isinstance(w, ga.ctk.CTkButton)][0]
+        check(ok.winfo_height() >= ok.winfo_reqheight() and dialog.winfo_height() >= dialog.winfo_reqheight(),
+              f"the summary window fits its content (button {ok.winfo_height()} of {ok.winfo_reqheight()} px)")
+        dialog.destroy(); pump(app, 0.1)
+
 
 if __name__ == "__main__":
     run(main)
